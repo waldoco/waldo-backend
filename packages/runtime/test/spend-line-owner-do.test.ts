@@ -14,8 +14,8 @@ import { OPENAI_PROVIDER, OWNER_MODELS } from '@waldo/contracts';
 import type { AppInboxRecord } from '../src/channels/app-inbox';
 import { presenceAuthority } from './helpers/directory-presence';
 
-// The monthly hard stop on Waldo's own work and the welcome build's settle, through the real owner object. Amounts and ids
-// are synthetic.
+// The month's spend line on Waldo's own work (past it, that work runs on the small model) and the welcome build's settle,
+// through the real owner object. Amounts and ids are synthetic.
 const model = vi.hoisted(() => ({ requests: [] as string[] }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
@@ -70,33 +70,36 @@ const ownWork = async (name: string, usd: number, unlimited?: string) => runInDu
   try {
     await state.storage.deleteAlarm();
     await owner.alarm();
-    const hops = state.storage.sql.exec<{ hop: string; note: string | null; trace: string }>("SELECT hop, note, trace FROM trace_log WHERE hop IN ('spend_hard_stop', 'one_loop', 'machine_turn')").toArray();
-    // The loop's own silent outcome is told too; only the stop's notice is asserted here.
-    const told = state.storage.sql.exec<{ id: string; kind: string }>("SELECT id, kind FROM told_today WHERE id LIKE 'spend-stop:%'").toArray();
-    return { stopped: hops.some(row => row.hop === 'spend_hard_stop'), nightlyRan: hops.some(row => row.hop === 'machine_turn' && row.trace.startsWith(`${NIGHTLY_ID}:`)), held: hops.some(row => row.hop === 'one_loop' && row.note === 'held_spend'), told, loopRan: model.requests.some(text => text.includes('Check whether the deck went out.')) };
+    const hops = state.storage.sql.exec<{ hop: string; note: string | null; trace: string }>("SELECT hop, note, trace FROM trace_log WHERE hop IN ('spend_small_model', 'one_loop', 'machine_turn')").toArray();
+    // The loop's own silent outcome is told too; only the spend line's notice is asserted here.
+    const told = state.storage.sql.exec<{ id: string; kind: string }>("SELECT id, kind FROM told_today WHERE id LIKE 'spend-line:%'").toArray();
+    const loopModels = model.requests.filter(text => text.includes('Check whether the deck went out.')).map(text => (JSON.parse(text) as { request: { model: string } }).request.model);
+    return { crossed: hops.some(row => row.hop === 'spend_small_model'), nightlyRan: hops.some(row => row.hop === 'machine_turn' && row.trace.startsWith(`${NIGHTLY_ID}:`)), held: hops.some(row => row.hop === 'one_loop' && row.note === 'held_spend'), told, loopRan: loopModels.length > 0, loopModels: [...new Set(loopModels)] };
   } finally { await state.storage.deleteAlarm(); }
 });
 
-describe('the monthly hard stop through the owner object', () => {
-  it('past the stop, a loop run or scheduled job Waldo starts on its own does not run, and the owner\'s activity log hears it once', async () => {
-    const stopped = await ownWork('spend-stop-over', 60);
-    expect(stopped).toMatchObject({ stopped: true, held: true, nightlyRan: false, loopRan: false });
-    expect(stopped.told).toEqual([{ id: 'spend-stop:2026-11', kind: 'declined' }]);
+const CHAT = OWNER_MODELS[OPENAI_PROVIDER].chat, SMALL = OWNER_MODELS[OPENAI_PROVIDER].auxiliary;
+
+describe('the month\'s spend line through the owner object', () => {
+  it('past the line, a loop run and a scheduled job Waldo starts still run, the loop run on the small model, and the owner\'s activity log hears it once', async () => {
+    const past = await ownWork('spend-line-over', 60);
+    expect(past).toMatchObject({ crossed: true, held: false, nightlyRan: true, loopRan: true, loopModels: [SMALL] });
+    expect(past.told).toEqual([{ id: 'spend-line:2026-11', kind: 'did' }]);
   });
 
-  it('past the stop, an owner on the unlimited list keeps their loop runs and scheduled jobs, with nothing told', async () => {
-    const ran = await ownWork('spend-stop-unlimited', 60, OWNER_ID);
-    expect(ran).toMatchObject({ stopped: false, held: false, nightlyRan: true, loopRan: true, told: [] });
+  it('past the line, an owner on the unlimited list keeps the chat model, with nothing told', async () => {
+    const ran = await ownWork('spend-line-unlimited', 60, OWNER_ID);
+    expect(ran).toMatchObject({ crossed: false, held: false, nightlyRan: true, loopRan: true, loopModels: [CHAT], told: [] });
   });
 
-  it('a malformed unlimited list exempts nobody: the stop holds', async () => {
-    const stopped = await ownWork('spend-stop-malformed', 60, `${OWNER_ID};someone`);
-    expect(stopped).toMatchObject({ stopped: true, held: true, nightlyRan: false, loopRan: false });
+  it('a malformed unlimited list exempts nobody: the small model runs', async () => {
+    const past = await ownWork('spend-line-malformed', 60, `${OWNER_ID};someone`);
+    expect(past).toMatchObject({ crossed: true, nightlyRan: true, loopModels: [SMALL] });
   });
 
-  it('under the stop, the same loop run and job run', async () => {
-    const ran = await ownWork('spend-stop-under', 10);
-    expect(ran).toMatchObject({ stopped: false, held: false, nightlyRan: true, loopRan: true, told: [] });
+  it('under the line, the same loop run and job run on the chat model', async () => {
+    const ran = await ownWork('spend-line-under', 10);
+    expect(ran).toMatchObject({ crossed: false, held: false, nightlyRan: true, loopRan: true, loopModels: [CHAT], told: [] });
   });
 });
 
@@ -111,19 +114,19 @@ describe('the log lines of a loop run', () => {
   it('a run that starts logs its trigger and owner object, and its model call logs who served it', async () => {
     const { starts, served } = await lines('log-lines-run', 10);
     expect(starts).toEqual([{ event: 'loop_run_start', trace: expect.stringMatching(/^loop_/), trigger: 'timer', held: null, do_name: 'log-lines-run' }]);
-    expect(served).toEqual([expect.objectContaining({ owner: 'log-lines-run', provider: 'openai', model: OWNER_MODELS[OPENAI_PROVIDER].chat, role: 'loop', fallback: false })]);
+    expect(served).toEqual([expect.objectContaining({ owner: 'log-lines-run', provider: 'openai', model: CHAT, role: 'loop', fallback: false })]);
     expect(JSON.stringify(served)).not.toContain('deck');
   });
 
-  it('a run held by the spend stop logs that it was held, and no model serves it', async () => {
-    const { starts, served } = await lines('log-lines-held', 60);
-    expect(starts).toEqual([expect.objectContaining({ trigger: 'timer', held: 'spend', do_name: 'log-lines-held' })]);
-    expect(served).toEqual([]);
+  it('a run past the spend line starts unheld and logs the small model serving it', async () => {
+    const { starts, served } = await lines('log-lines-small', 60);
+    expect(starts).toEqual([expect.objectContaining({ trigger: 'timer', held: null, do_name: 'log-lines-small' })]);
+    expect(served).toEqual([expect.objectContaining({ owner: 'log-lines-small', model: SMALL, role: 'loop' })]);
   });
 });
 
-describe('the owner\'s own turn past the stop', () => {
-  it('runs on the chat model, as under it: no degrade, for an owner on the list or not', async () => {
+describe('the owner\'s own turn past the spend line', () => {
+  it('runs on the chat model, as under it, for an owner on the list or not', async () => {
     for (const [name, unlimited] of [['spend-turn-capped', undefined], ['spend-turn-unlimited', OWNER_ID]] as const) {
       model.requests = [];
       await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {

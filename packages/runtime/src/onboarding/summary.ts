@@ -16,7 +16,7 @@ type Question = AppOnboardingSummaryV1['questions'][number];
 type Row = Readonly<{ written_at: number; summary: string; questions_json: string; day: string; writes: number; follow_ups_json: string; loops_json: string; spent_usd: number; closed_at: number | null }>;
 
 // What setup's own model work may spend in all: the summary calls and the follow-up workers, measured, never estimated. It is
-// a backstop well under the monthly hard stop (MONTHLY_HARD_STOP_USD, 50 USD); Waldo judges when it has enough before it.
+// a backstop well under the monthly spend line (MONTHLY_SPEND_LINE_USD, 50 USD); Waldo judges when it has enough before it.
 export const SETUP_SPEND_USD = 5;
 // One summary call answers within this, or the route answers unavailable.
 export const ONBOARDING_SUMMARY_BUDGET_MS = 60_000;

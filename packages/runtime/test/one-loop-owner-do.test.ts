@@ -14,7 +14,7 @@ import { ensureSchema } from '../src/tracer/schema';
 import { withChatSafety } from '../src/conversation/safety-flag';
 import { homeCardBook } from '../src/channels/home-card';
 import { waldoNotesBook } from '../src/channels/waldo-notes';
-import { LLM_TOOL_TURNS_MAX } from '@waldo/contracts';
+import { LLM_TOOL_TURNS_MAX, OPENAI_PROVIDER, OWNER_MODELS } from '@waldo/contracts';
 import { presenceAuthority } from './helpers/directory-presence';
 import { nothingToSend, sends } from './helpers/run-end';
 
@@ -682,15 +682,14 @@ describe('the heartbeat', () => {
     });
   });
 
-  it('at the monthly spend stop the beat is held, no model call is made, and the next beat is armed', async () => {
-    await beating('beat-spend', async ({ alarmAt, beat, state, book }) => {
+  it('past the month\'s spend line the beat still runs, on the small model, and the next beat is armed', async () => {
+    await beating('beat-spend', async ({ alarmAt, beat, book }) => {
       await alarmAt(at('05:00'));
       const [armed] = beat();
       await book().move(armed!.id, at('06:00'), 'model');
       await alarmAt(at('06:00'));
-      expect(beatRuns()).toHaveLength(0);
-      expect(book().get(armed!.id)).toMatchObject({ status: 'done', reason: 'monthly spend limit' });
-      expect(state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'one_loop'").toArray()).toContainEqual({ note: 'held_spend' });
+      expect(beatRuns().map(text => (JSON.parse(text) as { request: { model: string } }).request.model)).toEqual([OWNER_MODELS[OPENAI_PROVIDER].auxiliary]);
+      expect(book().get(armed!.id)).toMatchObject({ status: 'done' });
       expect(beat()).toEqual([expect.objectContaining({ due_at: at('12:00') })]);
     }, state => {
       state.storage.kv.put('owner_principal_ref', `prn_${OWNER_ID.replaceAll('-', '')}`);
@@ -1030,13 +1029,13 @@ describe('an owner no surface reaches', () => {
     }, unbound);
   });
 
-  it('at the monthly spend stop the run is held and no model call is made', async () => {
+  it('past the month\'s spend line the run still thinks, on the small model', async () => {
     directoryAnswers(() => 'active', []);
     await beating('unreached-spend', async ({ alarmAt, book }) => {
       await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: at('05:00') - 1_000, note: NOTE, set_by: 'model' });
       await alarmAt(at('05:00'));
-      expect(runs()).toHaveLength(0);
-      expect(book().get('follow_up:seed:0')).toMatchObject({ status: 'done', reason: 'monthly spend limit' });
+      expect(runs().map(text => (JSON.parse(text) as { request: { model: string } }).request.model)).toEqual([OWNER_MODELS[OPENAI_PROVIDER].auxiliary]);
+      expect(book().get('follow_up:seed:0')).toMatchObject({ status: 'done' });
     }, state => {
       unbound(state);
       state.storage.kv.put('owner_principal_ref', `prn_${OWNER_ID.replaceAll('-', '')}`);

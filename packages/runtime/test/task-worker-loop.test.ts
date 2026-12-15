@@ -330,6 +330,14 @@ describe('the production task model step', () => {
     expect(await asked('standard')).toEqual({ models: [ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL], sent: [{ max_tokens: 16_000, reasoning_effort: 'low' }] });
   });
 
+  it('past the spend line a Waldo-started task runs on Haiku even when deep or strong, with the provider cache kept', async () => {
+    const { gateway, models } = faultInjectedProviders({ [ANTHROPIC_PROVIDER]: [{ text: 'Read it.' }] });
+    const caches: unknown[] = [];
+    const spy: Parameters<typeof taskModel>[1] = { complete: request => { caches.push(request.step.cache); return gateway.complete(request); } };
+    await taskModel({ openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic' }, spy, true)({ ...input, claim: { ...claim, small: true, brief: { ...brief, effort: 'deep' } } });
+    expect({ models: models(), caches }).toEqual({ models: [ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL], caches: ['anthropic_native'] });
+  });
+
   it('every provider failing is unavailability, typed, with no usage', async () => {
     const { gateway } = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ fault: 'server_error', status: 503 }], [ANTHROPIC_PROVIDER]: [{ fault: 'server_error', status: 503 }] });
     const failure = await taskModel({ openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic', primary: 'openai' }, gateway)(input).catch((error: unknown) => error);
