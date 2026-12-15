@@ -21,7 +21,7 @@ const spendTable = (spend: AdminSpendSection): string => {
   const line = (totals: AdminSpend['total']) => `<td>${dollars(totals.usd)}</td><td>${dollars(totals.chat_usd)}</td><td>${dollars(totals.proactive_usd)}</td><td>${dollars(totals.worker_usd)}</td><td>${totals.calls}</td><td>${totals.input_tokens}</td><td>${totals.cached_tokens}</td>`;
   const owners = spend.owners.map((owner) => `<tr><td>${esc(owner.email ?? '(unknown owner)')}</td>${line(owner)}</tr>`).join('');
   const cut = spend.truncated ? '<p>Only the newest rows are counted; older days in the window were left out.</p>' : '';
-  return `<p>Model spend estimated from the price table, per owner. No message text.</p>${cut}<table><tr><th>Owner</th><th>USD</th><th>Chat</th><th>Waldo's own</th><th>Workers</th><th>Calls</th><th>Input tokens</th><th>Cached tokens</th></tr>${owners}<tr><th>All owners</th>${line(spend.total)}</tr></table>${cacheTable(spend)}`;
+  return `<p>Model spend estimated from the price table, per owner. No message text. Chat is the owner's messages and the reminders and standing orders they set; Waldo's own is the runs Waldo started; Workers is task workers; the rest of USD is other work. The run kind table below labels runs by trace, so its chat row leaves out reminders and standing orders.</p>${cut}<table><tr><th>Owner</th><th>USD</th><th>Chat</th><th>Waldo's own</th><th>Workers</th><th>Calls</th><th>Input tokens</th><th>Cached tokens</th></tr>${owners}<tr><th>All owners</th>${line(spend.total)}</tr></table>${cacheTable(spend)}`;
 };
 
 // Admin page: who has access, who is invited, revoke an open invite, and spend per owner when it was read.
