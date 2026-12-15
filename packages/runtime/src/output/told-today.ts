@@ -1,5 +1,8 @@
 import { localIso } from '../channels/reminders';
 import { holdsIn } from '../memory/forget-guard';
+import { TOOL_PERMISSIONS, toldTodayArgsSchema, triggerTypeSchema, type ToldTodayArgs, type ToolHandler } from '@waldo/contracts';
+import type { ToolDispatcherContext } from '../tools/dispatcher';
+import type { OwnerClock } from '../tools/live/get-context';
 
 // The told-today record: everything Waldo said or did on any surface, and what the owner said back, in words. The outbox writes
 // a row when a send is actually delivered, the brain writes one for each action it took or chose not to take, and ingress writes
@@ -164,12 +167,29 @@ export const feedbackOn = (rows: readonly ToldRow[], now: number): readonly Mess
 
 // The loop's read port (tasks/loop-ports.ts on the loop branch): today's rows as the loop's ToldEntry shape. Kept structural so
 // neither branch imports the other.
-export type LoopToldEntry = Readonly<{ at: number; surface: string; words: string; kind: 'said' | 'did' | 'owner_replied' | 'reaction' }>;
+export type LoopToldEntry = Readonly<{ at: number; surface: string; words: string; kind: 'said' | 'did' | 'owner_replied' | 'reaction'; declined?: true }>;
 const LOOP_KIND: Readonly<Record<ToldKind, LoopToldEntry['kind']>> = { said: 'said', did: 'did', declined: 'did', reply: 'owner_replied', edit: 'owner_replied', undo: 'owner_replied', reaction: 'reaction' };
 export const loopToldToday = (store: ToldTodayStore) => ({
   async today(zone: string, now: number): Promise<readonly LoopToldEntry[]> {
-    return store.readDay(now, zone).map(entry => ({ at: entry.at, surface: entry.surface ?? 'none', kind: LOOP_KIND[entry.kind],
-      words: entry.kind === 'declined' ? `chose not to: ${entry.text}${entry.reason ? ` because ${entry.reason}` : ''}`
-        : entry.kind === 'edit' ? `edited to: ${entry.text}` : entry.kind === 'undo' ? 'undid it' : entry.text }));
+    return store.readDay(now, zone).map(entry => ({ at: entry.at, surface: entry.surface ?? 'none', kind: LOOP_KIND[entry.kind], words: loopWords(entry),
+      ...(entry.kind === 'declined' ? { declined: true as const } : {}) }));
+  },
+});
+const loopWords = (entry: ToldRow): string => entry.kind === 'declined' ? `chose not to: ${entry.text}${entry.reason ? ` because ${entry.reason}` : ''}`
+  : entry.kind === 'edit' ? `edited to: ${entry.text}` : entry.kind === 'undo' ? 'undid it' : entry.text;
+
+// told_today: every row of the owner's day, oldest first, in the words a run reads, a page at a time. A run's own message
+// shows the newest "chose not to" note and names this read for the earlier ones; the page size is paging, not a cap.
+export const TOLD_PAGE = 50;
+export const toldTodayTool = (store: () => ToldTodayStore, clock: OwnerClock): ToolHandler<ToldTodayArgs, unknown, ToolDispatcherContext> => ({
+  name: 'told_today',
+  description: "Today's told-today record whole, oldest first: what Waldo said, did and chose not to do (with why), and what the owner said back. Pages: pass next_cursor back until it is null.",
+  schema: toldTodayArgsSchema,
+  trigger_allowlist: triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes('told_today')),
+  autonomy_gated: false,
+  async handle(args) {
+    const rows = store().readDay(clock.now().getTime(), clock.timezone), from = args.cursor ?? 0;
+    const entries = rows.slice(from, from + TOLD_PAGE).map(entry => `${localIso(entry.at, clock.timezone).slice(11, 16)} ${entry.actor === 'owner' ? 'owner' : 'Waldo'} ${entry.kind}${entry.surface ? ` on ${entry.surface}` : ''}: ${loopWords(entry)}`);
+    return { ok: true, data: { entries, total: rows.length, next_cursor: from + TOLD_PAGE < rows.length ? from + TOLD_PAGE : null }, source_taint: null };
   },
 });

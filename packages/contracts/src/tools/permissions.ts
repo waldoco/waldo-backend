@@ -179,6 +179,7 @@ export const toolNameSchema = z.enum([
   // Deep reads over the owner's inbox and health plane: everything new since a cursor, one person joined across contacts,
   // mail and calendar, one local day of the phone's places and events, and the owner's own per-signal baselines.
   'whats_new_since',
+  'told_today',
   'person_view',
   'device_day',
   'get_health_baselines',
@@ -354,6 +355,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'join_life_model',
     'write_home_card',
     'whats_new_since',
+    'told_today',
     'weigh_mail',
     'person_view',
     'device_day',

@@ -27,7 +27,8 @@ export type InboxPort = Readonly<{
   since(cursor: string | null, limit: number): Promise<InboxPage> | InboxPage;
 }>;
 
-export type ToldEntry = Readonly<{ at: number; surface: string; words: string; kind: 'said' | 'did' | 'owner_replied' | 'reaction' }>;
+// declined: something Waldo chose not to do; a run shows the newest and pages the earlier ones behind told_today.
+export type ToldEntry = Readonly<{ at: number; surface: string; words: string; kind: 'said' | 'did' | 'owner_replied' | 'reaction'; declined?: true }>;
 export type ToldTodayPort = Readonly<{ today(zone: string, now: number): Promise<readonly ToldEntry[]> }>;
 
 // deliverAt: the epoch ms the message may first go out (the end of the owner's quiet hours); absent, now. replies: answers the
