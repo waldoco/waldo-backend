@@ -61,7 +61,7 @@ describe('the spend section', () => {
       [B, '<b>b</b>@test.invalid', 1.5, 2], [A, 'a@test.invalid', 0.3, 4], [GONE, null, 0.01, 1], ['3e9c5f4b-7d8a-4b6c-8d1e-4f5a6b7c8d9e', 'idle@test.invalid', 0, 0],
     ]);
     expect(spend.owners[1]).toMatchObject({ input_tokens: 1100, cached_tokens: 410 });
-    expect(spend.total).toEqual({ usd: 1.81, calls: 7, input_tokens: 6200, cached_tokens: 420 });
+    expect(spend.total).toEqual({ usd: 1.81, calls: 7, input_tokens: 6200, cached_tokens: 420, chat_usd: 0, proactive_usd: 0, worker_usd: 0 });
     expect(spend).toMatchObject({ days: 30, truncated: false });
   });
 
@@ -100,6 +100,33 @@ describe('the spend section', () => {
     expect(html).toContain('$1.81');
     expect(renderAdmin(overview, 'csrf', { error: 'unavailable' })).toContain('Spend is unavailable right now.');
     expect(renderAdmin(overview, 'csrf', adminSpend(overview, { rows: [], truncated: false }))).toContain('No spend recorded in the last 30 days');
+  });
+});
+
+describe('spend by kind of run', () => {
+  const split = (owner_id: string, day: string, chat_usd: number, proactive_usd: number, worker_usd: number, other = 0) =>
+    ({ ...row(owner_id, day, chat_usd + proactive_usd + worker_usd + other), chat_usd, proactive_usd, worker_usd });
+
+  it('the schema takes per-kind dollars on an owner row and dollars and one-hour writes on a run kind row, and still takes a database without them', () => {
+    expect(adminCostSummarySchema.safeParse({ rows: [split(A, '2026-10-24', 0.1, 0.2, 0.3)], truncated: false,
+      run_kinds: [{ run_kind: 'loop', calls: 1, input_tokens: 10, cached_tokens: 1, cache_write_tokens: 5, cache_write_1h_tokens: 3, usd: 0.4 }] }).success).toBe(true);
+    expect(adminCostSummarySchema.safeParse(summary).success).toBe(true);
+    expect(adminCostSummarySchema.safeParse({ rows: [{ ...split(A, '2026-10-24', 0.1, 0.2, 0.3), chat_usd: -1 }], truncated: false }).success).toBe(false);
+  });
+
+  it('sums chat, Waldo\'s own and worker dollars per owner and for the deployment', () => {
+    const spend = adminSpend(overview, { truncated: false, rows: [split(A, '2026-10-24', 0.1, 0.5, 0.2, 0.05), split(A, '2026-10-23', 0.3, 0.25, 0), split(B, '2026-10-20', 1, 0, 0)] });
+    expect(spend.owners.find(o => o.owner_id === A)).toMatchObject({ usd: 1.4, chat_usd: 0.4, proactive_usd: 0.75, worker_usd: 0.2 });
+    expect(spend.total).toMatchObject({ usd: 2.4, chat_usd: 1.4, proactive_usd: 0.75, worker_usd: 0.2 });
+    expect(spend.owners.find(o => o.owner_id === '3e9c5f4b-7d8a-4b6c-8d1e-4f5a6b7c8d9e')).toMatchObject({ chat_usd: 0, proactive_usd: 0, worker_usd: 0 });
+  });
+
+  it('shows the split per owner and the dollars per run kind on the admin page', () => {
+    const html = renderAdmin(overview, 'csrf', adminSpend(overview, { truncated: false, rows: [split(A, '2026-10-24', 0.1, 0.5, 0.2)],
+      run_kinds: [{ run_kind: 'loop', calls: 1, input_tokens: 10, cached_tokens: 1, cache_write_tokens: 5, cache_write_1h_tokens: 3, usd: 0.5 }] }));
+    expect(html).toContain('<th>Chat</th><th>Waldo\'s own</th><th>Workers</th>');
+    expect(html).toContain('<td>$0.10</td><td>$0.50</td><td>$0.20</td>');
+    expect(html).toContain('<td>loop</td><td>$0.50</td>');
   });
 });
 

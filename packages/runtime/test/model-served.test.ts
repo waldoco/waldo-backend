@@ -16,7 +16,7 @@ describe('the model_served line', () => {
   it('names the provider, model, role, cost kind, tokens and cost of a call that answered, and nothing else', () => {
     expect(modelServedLine(call())).toEqual({
       event: 'model_served', owner: 'owner-do-name', trace: 'loop_0123456789ab', provider: 'openai', model: OPENAI_GPT_6_1_TERRA_MODEL,
-      role: 'loop', cost_kind: 'turn', input: 1_000, uncached: 350, output: 200, cached: 600, cache_write: 50, cache_write_5m: 50, cache_write_1h: 0,
+      role: 'loop', cost_kind: 'proactive', input: 1_000, uncached: 350, output: 200, cached: 600, cache_write: 50, cache_write_5m: 50, cache_write_1h: 0,
       usd: modelCost(usage)!.total, fallback: false,
     });
   });

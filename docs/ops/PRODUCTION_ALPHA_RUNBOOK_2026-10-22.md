@@ -605,7 +605,7 @@ Each item is one small PR against `beta-mvp`, proposed here and not implemented.
 - **Files.** `prompt/messaging-behavior.ts`, a small locale table, voice and safety eval cases.
 - **Tests.** The eval cases pass for India, the US and the UK.
 
-**P12. Spend stop on background work: done.** The $50 stop holds work Waldo starts on its own and never the owner's turns (see Spend stop above). Rows carry `cost_kind` `turn`, `background` or `worker`.
+**P12. Spend stop on background work: done.** The $50 stop holds work Waldo starts on its own and never the owner's turns (see Spend stop above). Rows carry `cost_kind` `turn`, `proactive` (a run Waldo started), `background` or `worker`.
 
 **P13. Hold the cohort size.**
 - **Change.** An admission policy row (`member_invites_enabled`, `max_active_owners`), read by `issue_member_invite` and by owner creation at sign-up. The owner sets it per environment through SQL, and production starts with member invites off and a cap of 50.
