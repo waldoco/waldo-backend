@@ -18,9 +18,15 @@ export const runKindOf = (trace: string): RunKind =>
   : trace.startsWith('intake') ? 'intake'
   : /^[a-z]{1,16}-\d+(?:-reply)?$/.test(trace) ? 'chat'
   : 'other';
+// The ledger's cost kind: a hop's own cost_kind, else 'proactive' for a run Waldo started (a loop run), else 'turn', the owner's
+// chat. The same label rides the model_served line, so the ledger and the log split a day the same way.
+export type LedgerKind = CostKind | 'proactive';
+export const ledgerKindOf = (entry: Pick<TurnLogEntry, 'trace' | 'cost_kind'>): LedgerKind =>
+  entry.cost_kind ?? (runKindOf(entry.trace) === 'loop' ? 'proactive' : 'turn');
+// cache_write_1h is the one-hour share of cache_write, so per-kind dollars can be checked against the provider's bill.
 export type CostRollupRow = {
-  day: string; kind: CostKind; model: string; run_kind?: RunKind;
-  calls: number; input: number; output: number; cached: number; cache_write: number; web_searches: number;
+  day: string; kind: LedgerKind; model: string; run_kind?: RunKind;
+  calls: number; input: number; output: number; cached: number; cache_write: number; cache_write_1h: number; web_searches: number;
   browser_ms: number; sandbox_ms: number; broker_calls: number; usd: number;
 };
 
@@ -50,8 +56,9 @@ export const costRollupDelta = (entry: TurnLogEntry, at: number): CostRollupRow 
   const sandboxMs = entry.sandbox_ms ?? 0;
   if (!usage && browserMs <= 0 && sandboxMs <= 0) return null;
   return {
-    day, kind: entry.cost_kind ?? 'turn', model: usage?.model ?? '', run_kind: runKindOf(entry.trace),
+    day, kind: ledgerKindOf(entry), model: usage?.model ?? '', run_kind: runKindOf(entry.trace),
     calls: usage ? 1 : 0, input: usage?.input ?? 0, output: usage?.output ?? 0, cached: usage?.cached ?? 0, cache_write: usage?.cache_write ?? 0,
+    cache_write_1h: Math.min(usage?.cache_write_1h ?? 0, usage?.cache_write ?? 0),
     web_searches: usage?.web_searches ?? 0, browser_ms: browserMs, sandbox_ms: sandboxMs, broker_calls: 0,
     usd: usage ? modelCost(usage)?.total ?? 0 : 0,
   };
@@ -68,7 +75,7 @@ export const modelServedLine = (entry: TurnLogEntry) => {
   const written = usage.cache_write ?? 0, hour = Math.min(usage.cache_write_1h ?? 0, written);
   return {
     event: 'model_served' as const, owner: entry.owner, trace: entry.trace, provider: entry.provider, model: usage.model,
-    role: run === 'chat' ? 'reply' : run, cost_kind: entry.cost_kind ?? 'turn', input: usage.input,
+    role: run === 'chat' ? 'reply' : run, cost_kind: ledgerKindOf(entry), input: usage.input,
     uncached: uncachedInput({ input: usage.input, cached: usage.cached, cache_write: written }), output: usage.output, cached: usage.cached,
     cache_write: written, cache_write_5m: written - hour, cache_write_1h: hour, usd: modelCost(usage)?.total ?? 0, fallback: entry.fallback_fired === true,
   };
@@ -91,7 +98,7 @@ export const runCostLine = (row: OutcomeRow, end: RunEndReport | null, doName: s
   };
 };
 
-const SUMMED = ['calls', 'input', 'output', 'cached', 'cache_write', 'web_searches', 'browser_ms', 'sandbox_ms', 'broker_calls', 'usd'] as const;
+const SUMMED = ['calls', 'input', 'output', 'cached', 'cache_write', 'cache_write_1h', 'web_searches', 'browser_ms', 'sandbox_ms', 'broker_calls', 'usd'] as const;
 const sameBucket = (a: CostRollupRow, b: CostRollupRow) => a.day === b.day && a.kind === b.kind && a.model === b.model
   // A row an earlier DO version left pending has no run_kind; it joins the bucket it would have joined before.
   && (a.run_kind === undefined || b.run_kind === undefined || a.run_kind === b.run_kind);
@@ -100,7 +107,7 @@ const merge = (rows: readonly CostRollupRow[], delta: CostRollupRow): CostRollup
   const index = rows.findIndex((row) => sameBucket(row, delta));
   if (index < 0) return [...rows, delta];
   const summed = { ...rows[index]! };
-  // A row an earlier DO version left pending has no cache_write.
+  // A row an earlier DO version left pending has no cache_write or cache_write_1h.
   for (const field of SUMMED) summed[field] = (summed[field] ?? 0) + delta[field];
   return rows.map((row, i) => (i === index ? summed : row));
 };
