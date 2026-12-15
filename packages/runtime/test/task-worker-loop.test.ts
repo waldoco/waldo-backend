@@ -272,6 +272,14 @@ describe('the production task model step', () => {
     expect(modelCost({ ...event.usage!, model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL })!.total).toBeCloseTo(0.3 * 2.5 + 0.6 * 4, 10);
   });
 
+  // Nothing reads a task's brief or rounds back once the task ends, so they are cached five minutes, not an hour.
+  it('asks for its brief and rounds to be cached five minutes', async () => {
+    const { gateway } = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
+    const profiles: Array<string | undefined> = [];
+    await taskModel({ openaiApiKey: 'fixture-openai' }, { complete: request => { profiles.push(request.request.cache_profile); return gateway.complete(request); } })(input);
+    expect(profiles).toEqual(['scheduled']);
+  });
+
   it('a deep task runs on the chat model, and past the owner\'s spend ceiling it is clamped to the auxiliary route like a turn', async () => {
     const deep = { ...input, claim: { ...claim, brief: { ...brief, effort: 'deep' as const } } };
     const open = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });

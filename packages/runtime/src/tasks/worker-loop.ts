@@ -268,7 +268,7 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
         const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
         const effort = claim.brief.effort === 'deep' && step.model === chat ? PLANNING_EFFORT : modelEffort;
         return {
-          cache_key: `waldo-task:${claim.ownerRef}:${claim.profile}`, system, messages: [{ role: 'user' as const, content }],
+          cache_key: `waldo-task:${claim.ownerRef}:${claim.profile}`, cache_profile: 'scheduled' as const, system, messages: [{ role: 'user' as const, content }],
           max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,
           ...(effort ? { reasoning_effort: effort } : {}), ...(tools ? { tools: [...tools] } : {}), ...(turns.length ? { tool_turns: [...turns] } : {}),
         };
