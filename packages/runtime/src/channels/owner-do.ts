@@ -163,7 +163,7 @@ import { langfuseOtlpConfig, otlpTurnExporter } from '../observability/otlp-turn
 import { turnAbortedEntry, type AbortedTurn } from '../observability/turn-aborted';
 import { ownerTraceId, ownerTraceSalt, rowTraces, syncRatingScore, type RatingScoreChange } from '../observability/langfuse-scores';
 import { costRollup, costRollupEnabled, modelServedLine, runCostLine } from '../observability/cost-rollup';
-import { spendSmall, spendUnlimited, type SpendSmall } from '../llm/cost-ledger';
+import { spendSmall, spendUnlimited, type SpendSmall } from '../llm/cost-ledger'; import { BURST_MS, cacheHourFor, UPKEEP_KINDS } from '../llm/cache-lifetime';
 import { barrierMemory, type ForgetBarrierMode } from '../context-composer/forget-barrier';
 import { errorClass, gateTraceEntry, resolveCaptureText } from '../observability/trace-privacy';
 import { Scheduler } from '../scheduler/multiplexer';
@@ -1496,7 +1496,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // Set only inside the alarm's unit of work while an app-only owner's scheduled jobs run (see serial()).
   private scheduledAppDelivery: ScheduledAppDelivery | null = null;
   // The scheduled job running now, and the owner the directory admitted for this unit of work (both cleared by serial()).
-  private ownerJob: Readonly<{ job: OwnerJob; occurrenceKey: string; occurredAt: number; dueAt: number }> | null = null;
+  private ownerJob: Readonly<{ job: OwnerJob; occurrenceKey: string; occurredAt: number; dueAt: number; cacheHour: boolean }> | null = null;
   private jobOwner: Promise<ScheduledOwner> | null = null;
 
   // Scheduled work runs as the owner the directory admits for this Durable Object, asked once per unit of work to pick that
@@ -1533,7 +1533,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   private async asOwnerJob<T>(job: OwnerJob, occurrenceKey: string, work: () => Promise<T>, dueAt = Date.now()): Promise<T> {
     const previous = this.ownerJob;
-    this.ownerJob = { job, occurrenceKey, occurredAt: Date.now(), dueAt };
+    this.ownerJob = { job, occurrenceKey, occurredAt: Date.now(), dueAt, cacheHour: await cacheHourFor(this.ctx.storage, Date.now(), new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()).nextWakeAfter(Date.now() + BURST_MS, UPKEEP_KINDS)) };
     try { return await work(); } finally { this.ownerJob = previous; }
   }
   // Without a directory there is no owner to resolve and the fixture owner stands. With one, a job runs only as the owner it
@@ -5648,7 +5648,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     const modelAccess: OwnerModelAccess = { openaiApiKey: key ?? '', ...(this.env.ANTHROPIC_API_KEY === undefined ? {} : { anthropicApiKey: this.env.ANTHROPIC_API_KEY }), primary: modelProviderSetting(this.env.WALDO_MODEL_PROVIDER), health: this.providerHealth, onAttempts, held: () => this.openHold().held(), ...(medicineLabels ? { ownerSources: medicineLabels } : {}) };
     const responder = createTelegramResponder(
-      { ...modelAccess, floorReply: retryFloor, ...(this.env.WALDO_TOOL_LOADER === 'harness' ? { toolLoader: 'harness' as const } : {}), ...(this.env.WALDO_THINKING_REPLAY === '1' ? { thinkingReplay: true } : {}), ...(this.env.WALDO_STRONG_ROLES === '1' ? { strongRoles: true } : {}), contextBudget: budget, spendSmall: () => { const job = this.ownerJob?.job; return job !== undefined && smallModel(job); } }, legacyStore, memory, log,
+      { ...modelAccess, floorReply: retryFloor, ...(this.env.WALDO_TOOL_LOADER === 'harness' ? { toolLoader: 'harness' as const } : {}), ...(this.env.WALDO_THINKING_REPLAY === '1' ? { thinkingReplay: true } : {}), ...(this.env.WALDO_STRONG_ROLES === '1' ? { strongRoles: true } : {}), contextBudget: budget, spendSmall: () => { const job = this.ownerJob?.job; return job !== undefined && smallModel(job); }, cacheHour: () => this.ownerJob?.cacheHour ?? true }, legacyStore, memory, log,
       { download, transcribe: selectTranscriber(this.env)?.transcribe, ...(this.env.WALDO_FILE_TOOLS === '1' ? { keeper: (runScope: RunEffectScope) => uploadKeeper(() => openWorkspace({ runScope }), identity.get<string>('do_name') ?? String(owner)) } : {}) }, clock, replayHandlers = surfaceHandlers([...workspaceTools, ...reminderHandlers(book), ...(meds ? medicationHandlers(meds) : []), ...healthLogHandlers(healthLogs), ...(this.env.HEALTH_COACHING === '1' ? [sleepNeedHandler(payload => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'settings_write', payload), () => this.setup('app').healthSamples('settings'))] : []), getHealthHandler(healthRead, clock, { wearHrv: this.env.HEALTH_WEAR_HRV === '1', wearAllDay: this.env.HEALTH_WEAR_ALL_DAY === '1' }), ...(files$ ? [files$.handler] : []), ...deepReadHandlers(() => inboxStore(storage.sql), clock, healthRead, peopleLookup(storage.sql), () => this.phoneContacts()), toldTodayTool(() => toldToday(storage.sql), clock), requestPhoneSyncHandler(phoneSyncPort(this.output(), storage.kv, Date.now)), ...(this.env.SCREEN_TIME === '1' ? [getScreenTimeHandler(screenTimeReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_PLACE === '1' ? [getDeviceContextHandler(deviceContextReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock, this.env.DEVICE_SIGNALS === '1' ? { readable: () => healthModelUse(this.ctx.storage.kv, Date.now()).readable, plans: () => this.deviceSignals().sleepPlans() } : undefined)] : []), ...(this.env.PHONE_CONTEXT === '1' ? [getLocationHistoryHandler(locationReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_CALENDAR === '1' ? [queryPhoneCalendarHandler(phoneCalendarReader(this.deviceCalendar(), google), clock)] : []), ...weatherTools(this.env, signedRpc(this.env), identity.get<string>('do_name') ?? null, clock, typeof caches === 'undefined' ? null : cacheApiWeatherCache(caches.default)), ...standingOrderHandlers(orders), questHandler(quests), ...checkUpHandlers(checkUps), ...experimentHandlers(quests, readZones), ...(this.env.AUTONOMY_OWN_CALENDAR === '1' ? autonomyHandlers(grants, desk, { now: () => deps.now(), timezone: () => clock.timezone, surface: channel,
         account: async requested => (await google.client('calendar', undefined, undefined, requested).catch(() => null))?.account?.email ?? null }) : []), ...exportTool, ...artifactHandlers(artifacts, artifactDelivery(artifacts, async () => await storage.get<string>('origin') ?? null, Boolean(this.env.ARTIFACTS && this.env.RESPONSIBILITY_RATE_LIMITER))), ...googleTaskHandlers(desk), ...approvalHandlers(desk), ...(this.env.APPROVE_IN_CHAT === '1' || this.env.AUTONOMOUS_BY_DEFAULT === '1' ? [approveShownHandler(desk)] : []), ...withPhoneBook(withAgentMailReads(googleHandlers(google, desk, clock, async (from, artifacts) => {
         // Owner-ruled OTP parity (September 27, 2026): the extracted artifact goes to the owner

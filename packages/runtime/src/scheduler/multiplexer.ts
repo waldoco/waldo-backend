@@ -689,6 +689,14 @@ export class Scheduler {
     return nextWakeBound(readable(this.sql.exec<ScheduleSqlRow>('SELECT * FROM schedule').toArray()).entries);
   }
 
+  // The first wake after a time among entries not of these kinds: the next run of the model, when the kinds are the upkeep
+  // that runs none.
+  nextWakeAfter(after: number, kinds: ReadonlySet<string>): number | null {
+    const later = readable(this.sql.exec<ScheduleSqlRow>('SELECT * FROM schedule').toArray()).entries
+      .filter((entry) => !kinds.has(entry.kind) && (entry.status === 'armed' ? entry.due_at : entry.quarantined_until ?? 0) > after);
+    return nextWakeBound(later);
+  }
+
   async rearm(): Promise<void> {
     await rearmSharedAlarm(this.storage, this.nextWake(), this.deps.now());
   }

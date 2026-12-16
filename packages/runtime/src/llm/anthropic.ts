@@ -74,8 +74,9 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
     const cached = input.step.cache === 'anthropic_native';
     const { messages: rendered, historyEnd } = wire;
     const scheduled = input.request.cache_profile === 'scheduled';
+    const ownerKeep = scheduled && input.request.owner_cache_minutes === true ? MINUTES : HOUR;
     const messages = cached
-      ? withMessageBreakpoints(rendered, filesAt(input.request.system) > 0 ? 2 : 3, scheduled ? (at) => at <= historyEnd ? HOUR : MINUTES : () => HOUR)
+      ? withMessageBreakpoints(rendered, filesAt(input.request.system) > 0 ? 2 : 3, scheduled ? (at) => at <= historyEnd ? ownerKeep : MINUTES : () => HOUR)
       : rendered;
 
     input.runScope?.admit();
@@ -91,7 +92,7 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
       const body: Anthropic.MessageCreateParamsNonStreaming = {
         model: input.request.model,
         max_tokens: input.request.max_tokens,
-        ...(input.request.system ? { system: systemPrompt(input.request.system, cached, input.request.system_owner_from) } : {}),
+        ...(input.request.system ? { system: systemPrompt(input.request.system, cached, input.request.system_owner_from, ownerKeep) } : {}),
         messages,
         ...toolsParams(input.request),
         ...outputConfig(input.request),
@@ -260,10 +261,10 @@ const onlySearched = (response: Anthropic.Message): boolean => response.stop_rea
 // message marker. ownerFrom is where the request says the owner's own text starts; without it the owner lead is searched for.
 const HOUR: Anthropic.CacheControlEphemeral = { type: 'ephemeral', ttl: '1h' };
 const MINUTES: Anthropic.CacheControlEphemeral = { type: 'ephemeral' };
-export function systemPrompt(system: string, cached: boolean, ownerFrom?: number): Anthropic.MessageCreateParams['system'] {
+export function systemPrompt(system: string, cached: boolean, ownerFrom?: number, filesKeep: Anthropic.CacheControlEphemeral = HOUR): Anthropic.MessageCreateParams['system'] {
   if (!cached) return system;
   const files = filesAt(system);
-  if (files > 0) return withMemoryFiles(system, files);
+  if (files > 0) return withMemoryFiles(system, files, filesKeep);
   const ownerAt = ownerFrom === undefined ? system.indexOf(`\n\n${OWNER_TEXT_LEAD}`) : ownerFrom < system.length ? ownerFrom : -1;
   // One system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
   // read through the rolling message breakpoints.
@@ -274,14 +275,14 @@ export function systemPrompt(system: string, cached: boolean, ownerFrom?: number
 }
 
 // MEMORY_FILES: the owner's memory files stand between the shared head and the owner's own text, each part joined back to the
-// exact system text. Head and files carry a marker each, an hour like the head alone, so a run that changed no file reads
-// both back from cache; the rolling message markers drop to two to keep four in all.
+// exact system text. Head and files carry a marker each, an hour like the head alone (files five minutes when no run is due
+// within the hour), so a run that changed no file reads both back from cache; the rolling message markers drop to two to keep four in all.
 const filesAt = (system: string | undefined): number => system?.indexOf(`\n\n${MEMORY_FILES_LEAD}`) ?? -1;
-function withMemoryFiles(system: string, files: number): Anthropic.TextBlockParam[] {
+function withMemoryFiles(system: string, files: number, filesKeep: Anthropic.CacheControlEphemeral): Anthropic.TextBlockParam[] {
   const owner = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`, files);
   return [
     { type: 'text', text: system.slice(0, files), cache_control: HOUR },
-    { type: 'text', text: system.slice(files, owner > files ? owner : undefined), cache_control: HOUR },
+    { type: 'text', text: system.slice(files, owner > files ? owner : undefined), cache_control: filesKeep },
     ...(owner > files ? [{ type: 'text' as const, text: system.slice(owner) }] : []),
   ];
 }
