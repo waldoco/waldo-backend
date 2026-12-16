@@ -10,7 +10,7 @@ import {
 import { AnthropicMessagesAdapter } from '../src/llm/anthropic';
 import type { LLMGatewayRequest } from '../src/llm/provider';
 import { CLAIM_OPS_SCHEMA, PROMOTION_SCHEMA, SOURCE_CLAIMS_SCHEMA } from '../src/memory/claims';
-import { OWNER_SKILL_PROCEDURES_LEAD, withOwnerSkillProcedures } from '../src/prompt/messaging-behavior';
+import { MEMORY_FILES_LEAD, OWNER_SKILL_PROCEDURES_LEAD, OWNER_TEXT_LEAD, withOwnerSkillProcedures } from '../src/prompt/messaging-behavior';
 import { reactionSchema } from '../src/channels/reactions';
 
 // What the Messages API wants that the seam does not say: alternating roles, no sampling parameters on current
@@ -432,6 +432,24 @@ describe('AnthropicMessagesAdapter cache breakpoints', () => {
       expect(bodies[0]!.system).toEqual([{ type: 'text', text: 'Be concise.', cache_control: HOUR }]);
       expect(marked(bodies[0]!)).toEqual(['2.0', '3.0', '4.0']);
       expect(ttls(bodies[0]!)).toEqual([JSON.stringify(HOUR), JSON.stringify(HOUR), JSON.stringify(MINUTES)]);
+    });
+
+    // No run is expected within the hour: the hour write would be paid for and never read, so the owner's files and history
+    // are kept five minutes. The head every owner shares keeps its hour.
+    it('keeps the owner\'s files and history five minutes when no run is due within the hour, and the shared head an hour', async () => {
+      const { bodies, adapter } = recording([reply([{ type: 'text', text: 'ok' }])]);
+      const system = `Be concise.\n\n${MEMORY_FILES_LEAD} goals.md: run.\n\n${OWNER_TEXT_LEAD} Asha.`;
+      await adapter.complete(scheduled({ system, messages: history, owner_cache_minutes: true }));
+      expect((bodies[0]!.system as Array<{ cache_control?: unknown }>).map((block) => block.cache_control)).toEqual([HOUR, MINUTES, undefined]);
+      expect(ttls(bodies[0]!)).toEqual([JSON.stringify(MINUTES), JSON.stringify(MINUTES)]);
+    });
+
+    it('keeps the owner\'s files an hour when a run is due within it', async () => {
+      const { bodies, adapter } = recording([reply([{ type: 'text', text: 'ok' }])]);
+      const system = `Be concise.\n\n${MEMORY_FILES_LEAD} goals.md: run.\n\n${OWNER_TEXT_LEAD} Asha.`;
+      await adapter.complete(scheduled({ system, messages: history }));
+      expect((bodies[0]!.system as Array<{ cache_control?: unknown }>).map((block) => block.cache_control)).toEqual([HOUR, HOUR, undefined]);
+      expect(ttls(bodies[0]!)[0]).toBe(JSON.stringify(HOUR));
     });
 
     it('the next run reads the history the last one wrote: the same blocks, marked an hour, ahead of its new context', async () => {
