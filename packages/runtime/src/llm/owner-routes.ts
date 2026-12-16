@@ -53,6 +53,8 @@ export type OwnerModelAccess = Readonly<{ openaiApiKey: string; anthropicApiKey?
   // True while the owner's month is past the spend line and the work running is Waldo's own (llm/cost-ledger.ts spendSmall):
   // every model call of that run goes to the auxiliary model, routed as the run's main model. The owner's own turns never ask.
   spendSmall?: () => boolean;
+  // False when no run of the owner's is due within the hour: a run Waldo starts then keeps the owner's cache five minutes.
+  cacheHour?: () => boolean;
   onAttempts?: (attempts: readonly LLMAttempt[]) => void; held?: () => Promise<boolean> }>;
 
 export const ownerModelAccess = (access: string | OwnerModelAccess): OwnerModelAccess =>
