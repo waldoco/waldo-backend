@@ -6,7 +6,7 @@ import { ownerBrowserRuntime } from '../src/channels/owner-browser-runtime';
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
-import { eligibleHandlers } from '../src/tools/eligibility';
+import { eligibleHandlers, offeredHandlers, servedHere } from '../src/tools/eligibility';
 import { browseActHandler, browsePageHandler } from '../src/tools/live/browser';
 import { readDriveHandler } from '../src/tools/live/drive';
 import { connectServiceHandler, googleHandlers, type GoogleAccess } from '../src/tools/live/google';
@@ -22,7 +22,9 @@ const account = (features: Partial<Account> = {}): Account => ({ id: 'acct-1', e
 
 const turn = async (name: string, accounts: () => readonly Account[] | Promise<readonly Account[]>, script: (round: number) => readonly LLMToolCall[] | undefined) => {
   const offered: (readonly string[] | undefined)[] = [];
+  const definitions: string[] = [];
   const systems: string[] = [];
+  const results: string[] = [];
   // The connection fact is current for the turn, so it rides the owner's message; the rule for it is in the system prompt.
   const told: string[] = [];
   const offers: ConnectIntent[] = [];
@@ -31,7 +33,9 @@ const turn = async (name: string, accounts: () => readonly Account[] | Promise<r
   const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
     const calls = script(offered.length);
     offered.push(request.tools?.map(tool => tool.name));
+    definitions.push(JSON.stringify(request.tools));
     systems.push(request.system ?? '');
+    for (const turn of request.tool_turns ?? []) results.push(`${turn.call.name}: ${turn.output}`);
     told.push(String(request.messages.at(-1)?.content ?? ''));
     return { ok: true, data: { model: request.model, text: calls ? '' : 'Done.', ...(calls ? { tool_calls: [...calls] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1 } };
   } };
@@ -42,42 +46,49 @@ const turn = async (name: string, accounts: () => readonly Account[] | Promise<r
     args[6] = WALDO_CHAT_MODEL; args[9] = async intent => { offers.push(intent); return true; }; args[10] = gateway;
     await createOwnerResponder(...args).respond(ownerTyped({ traceId: `${name}-1`, conversationRef: 'telegram-42', surface: 'telegram', text: 'what is on my calendar today?', memoryWrites: false }), (_hop, work) => work());
   });
-  return { offered, systems, told, offers, logs };
+  return { offered, definitions, systems, results, told, offers, logs };
 };
 const call = (name: string, args: object): LLMToolCall => ({ call_id: `call-${name}`, name, arguments: JSON.stringify(args) });
 
-it('no Google connected: calendar and mail tools are left out, connect_service stays and its connect button still reaches the channel', async () => {
-  const { offered, systems, told, offers, logs } = await turn('eligibility-none', () => [], round => round === 0 ? [call('connect_service', { service: 'google' })] : undefined);
-  expect(offered[0]).toContain('connect_service');
-  for (const name of [...CALENDAR, ...MAIL, 'get_tasks']) expect(offered[0], name).not.toContain(name);
+// One catalogue for every owner: what is connected changes what a call does, not what a run is shown, so every owner's
+// tools and system head are the same bytes and share one cached prefix.
+it('owners with and without Google are offered the same tools and the same system head', async () => {
+  const none = await turn('eligibility-same-none', () => [], () => undefined);
+  const all = await turn('eligibility-same-all', () => [account()], () => undefined);
+  for (const name of [...CALENDAR, ...MAIL, 'get_tasks', 'connect_service']) expect(none.offered[0], name).toContain(name);
+  expect(none.definitions[0]).toBe(all.definitions[0]);
+  expect(none.systems[0]).toBe(all.systems[0]);
+  expect(none.told[0]).toContain('Google features not connected for this owner: calendar, mail, tasks.');
+  expect(none.logs.find(entry => entry.hop === 'tool_eligibility')!.detail).toBe('not_connected=9 not_configured=0 check_failed=0');
+});
+
+it('a call to a tool whose service is not connected is refused with what is missing and sends no button; connect_service sends it', async () => {
+  const { results, offers, systems, told, logs } = await turn('eligibility-none', () => [], round => round === 0 ? [call('query_calendar', {})] : round === 1 ? [call('connect_service', { service: 'google' })] : undefined);
+  expect(results.find(line => line.startsWith('query_calendar:'))).toContain('Google (calendar) is not connected.');
   expect(offers).toEqual([expect.objectContaining({ status: 'auth_required', service: 'google', reason: 'not_connected' })]);
   expect(told[0]).toContain('Google features not connected for this owner: calendar, mail, tasks.');
   expect(systems[0]).not.toContain('Google features not connected for this owner');
   expect(systems[0]).toContain('If the owner asks for one, call connect_service with that feature');
-  const removal = logs.find(entry => entry.hop === 'tool_eligibility')!;
-  expect(removal.detail).toBe('not_connected=9 not_configured=0 check_failed=0');
   const shape = logs.find(entry => entry.hop === 'llm_reply')!.shape!;
   const { skill_procedures: procedures = 0, ...joined } = shape.context!.system_sections!;
   expect(shape.context!.context_sections!.connections).toBeGreaterThan(0);
   expect(Object.values(joined).reduce((sum, bytes) => sum + bytes, 0) + 2 * (Object.values(joined).length - 1) + procedures).toBe(shape.system_bytes);
 });
 
-it('a calendar-only grant keeps calendar tools, leaves out mail tools, and connect_service offers the missing mail feature', async () => {
-  const { offered, told, offers } = await turn('eligibility-calendar', () => [account({ mail: false, tasks: false })], round => round === 0 ? [call('connect_service', { service: 'google', feature: 'mail' })] : undefined);
-  for (const name of CALENDAR) expect(offered[0], name).toContain(name);
-  for (const name of [...MAIL, 'get_tasks']) expect(offered[0], name).not.toContain(name);
+it('a calendar-only grant: a mail call is refused for the missing grant, and connect_service offers the mail feature', async () => {
+  const { results, told, offers } = await turn('eligibility-calendar', () => [account({ mail: false, tasks: false })], round => round === 0 ? [call('search_communication', { query: 'invoice' })] : round === 1 ? [call('connect_service', { service: 'google', feature: 'mail' })] : undefined);
+  expect(results.find(line => line.startsWith('search_communication:'))).toContain('Google (mail) is not authorized for this account yet.');
   expect(told[0]).toContain('Google features not connected for this owner: mail, tasks.');
-  expect(offers).toEqual([{ status: 'auth_required', service: 'google', reason: 'scope_missing', feature: 'mail' }]);
+  expect(offers.at(-1)).toEqual({ status: 'auth_required', service: 'google', reason: 'scope_missing', feature: 'mail' });
 });
 
-it('the tool array is computed once per turn: a connection that lands mid-turn does not change later rounds', async () => {
-  let reads = 0;
-  const { offered } = await turn('eligibility-rounds', () => reads++ === 0 ? [] : [account()], round => round === 0 ? [call('connect_service', { service: 'google' })] : round === 1 ? [call('get_context', {})] : undefined);
-  expect(reads).toBeGreaterThanOrEqual(2);
-  expect(offered.length).toBe(3);
-  expect(offered[0]).not.toContain('query_calendar');
-  expect(offered[1]).toEqual(offered[0]);
-  expect(offered[2]).toEqual(offered[0]);
+it('a service connected mid-turn serves the next call: the check is made again when the tool is called', async () => {
+  let connected = false;
+  const handler = { name: 'query_calendar', eligible: () => connected ? { ok: true as const } : { ok: false as const, reason: 'not_connected' as const, connect: { status: 'auth_required' as const, service: 'google' as const, reason: 'not_connected' as const, feature: 'calendar' as const } }, handle: async () => ({ ok: true as const, data: 'read', source_taint: 'external' as const }) };
+  const [offered] = (await offeredHandlers([handler])).handlers;
+  expect(await offered!.handle()).toEqual(expect.objectContaining({ ok: false, code: 'auth_failed' }));
+  connected = true;
+  expect(await offered!.handle()).toEqual({ ok: true, data: 'read', source_taint: 'external' });
 });
 
 it('a failing grant keeps its tools so the call can ask for a reconnect, and an unreadable state keeps every tool', async () => {
@@ -123,7 +134,7 @@ it('the owner browser offers browse tools only where its Cloudflare host can ser
   expect(await runtime('staging').act(browseActHandler(undefined, undefined, undefined)).eligible!()).toEqual({ ok: true });
 });
 
-it('the host keeps handlers without a check and handlers whose check throws, and names only connectable features', async () => {
+it('task workers are still offered only what the owner can serve; the owner turn is offered every handler and refuses at the call', async () => {
   const handlers = [
     { name: 'connect_service' },
     { name: 'call_mcp_tool', eligible: () => ({ ok: false as const, reason: 'not_configured' as const }) },
@@ -133,6 +144,13 @@ it('the host keeps handlers without a check and handlers whose check throws, and
   const { handlers: kept, report } = await eligibleHandlers(handlers);
   expect(kept.map(handler => handler.name)).toEqual(['connect_service', 'get_tasks']);
   expect(report).toEqual({ not_connected: 1, not_configured: 1, check_failed: 1, unconnected: ['mail'] });
+  const offered = await offeredHandlers(handlers.map(handler => ({ ...handler, handle: async () => ({ ok: true as const, data: 'ran', source_taint: null }) })));
+  expect(offered.handlers.map(handler => handler.name)).toEqual(['connect_service', 'call_mcp_tool', 'get_communication', 'get_tasks']);
+  expect(offered.report).toEqual(report);
+  const [, mcp, mail, tasks] = offered.handlers;
+  expect(await mcp!.handle()).toEqual({ ok: false, code: 'rejected', error: 'This tool is not available on this Waldo or this surface. Do it another way.', source_taint: 'external' });
+  expect(await mail!.handle()).toEqual({ ok: false, code: 'auth_failed', error: 'Google (mail) is not connected. If the owner wants it, connect_service gives them the button.', source_taint: 'external' });
+  expect(await tasks!.handle()).toEqual({ ok: true, data: 'ran', source_taint: null });
 });
 
 // HEY-367: on staging the look's reader was offered read_drive for owners whose Google grant held mail but not Drive, and it
@@ -144,4 +162,12 @@ it('read_drive is offered only while a connected account holds the Drive grant',
   expect(await drive([{ ...account(), drive: false }, { ...account({ id: 'acct-2', email: 'work@example.test' }), drive: true }])).toEqual({ ok: true });
   // A Waldo with Drive reads off is not offered it at all, whatever the grant.
   expect(await readDriveHandler({ client: async () => null, state: async () => [{ ...account(), drive: true }] as never }, false).eligible!()).toEqual({ ok: false, reason: 'not_configured' });
+});
+
+it('a tool only some surfaces carry is offered on every surface and refused where it is not served', async () => {
+  const chart = { name: 'show_chart', handle: async () => ({ ok: true as const, data: 'drawn', source_taint: null }) };
+  const [app] = (await offeredHandlers([servedHere(chart, true)])).handlers;
+  const [whatsapp] = (await offeredHandlers([servedHere(chart, false)])).handlers;
+  expect(await app!.handle()).toEqual({ ok: true, data: 'drawn', source_taint: null });
+  expect(await whatsapp!.handle()).toEqual({ ok: false, code: 'rejected', error: 'This tool is not available on this Waldo or this surface. Do it another way.' });
 });
