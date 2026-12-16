@@ -126,6 +126,9 @@ export const llmRequestSchema = z.strictObject({
   // next run reads, minutes to hours later, and are kept an hour; its own context and rounds are read only by its later
   // rounds and are kept five minutes. Others ignore it.
   cache_profile: z.literal('scheduled').optional(),
+  // With a scheduled profile: no run is expected within the hour, so the owner's memory files and history are kept five minutes,
+  // not an hour; the head every owner shares keeps its hour. Others ignore it.
+  owner_cache_minutes: z.literal(true).optional(),
   // OpenAI reasoning effort for this call; without it the adapter sends the roster's effort for
   // the model (OPENAI_REASONING). Providers without a reasoning effort ignore it.
   reasoning_effort: reasoningEffortSchema.optional(),
