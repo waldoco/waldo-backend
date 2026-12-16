@@ -106,7 +106,8 @@ describe('a planning turn on WhatsApp', { timeout: 30_000 }, () => {
         await passes(2);
 
         expect(model.planTools[0]).toContain('propose_calendar_change');
-        expect(model.planTools[0]).not.toContain('offer_replies');
+        // Every surface is offered the same tools; on WhatsApp a call to offer_replies is refused, so Waldo asks in words.
+        expect(model.planTools[0]).toContain('offer_replies');
         const [approval] = state.storage.sql.exec<{ id: string; kind: string; status: string }>('SELECT id, kind, status FROM ledger ORDER BY created_at').toArray();
         expect(approval).toMatchObject({ kind: 'calendar_change', status: 'open' });
         // Both reached WhatsApp as text: the card first, as a card raised during a turn always is, then the answer that asks (with
