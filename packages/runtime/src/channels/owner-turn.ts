@@ -53,7 +53,7 @@ import { inventoryText, type InventoryLine } from '../prompt/run-context';
 import { brainTools, offeredPlacement, TOOL_RECORDS, toolActivity } from '../tools/records';
 import { ownerRunFacts } from '../tools/run-authority';
 import { FIND_TOOLS, harnessToolLoader, META_TOOLS, toolOfCall } from '../tools/loader';
-import { eligibleHandlers } from '../tools/eligibility';
+import { offeredHandlers } from '../tools/eligibility';
 import { fitPromptToBudget } from '../prompt/fit-prompt';
 import { ownerProfilePrompt } from '../memory/owner-profile';
 import { fence, FORGOTTEN, withoutBringUpLess, applyClaimOps, applyPromotion, CLAIM_OPS_SCHEMA, FLUSH_INSTRUCTION, flushInput, HEALTH_NOTES_OFF, turnMemoryPrompt, MIGRATION_INSTRUCTION, NIGHTLY_MEMORY_INSTRUCTION, nightlyInput, promotionInstruction, PROMOTION_SCHEMA, promotionInput, SOURCE_CLAIMS_SCHEMA, OUTCOME_MEMORY_INSTRUCTION, outcomesInput, withoutHealthClaims, type ClaimStore, RETIRE_RULES } from '../memory/claims';
@@ -632,7 +632,7 @@ export const createOwnerResponder = (
       // leaving a tool out. end_run is run control, not a capability: the owner's chat ends by its reply, so it is not shown it.
       const runTools = ownerRunFacts({ ownerTurn: activeOwnerTurn !== undefined, chat: ownerTurnActive, ownerMemoryWrites: activeOwnerTurn?.memoryWrites, jobRun: backgroundToolNames !== undefined,
         runScope: privateRunScope !== undefined, asyncTools: asyncTools(), probeSuppressesMemory: probeGuard?.suppressMemory === true });
-      const { handlers: admittedHandlers, report: eligibility } = await eligibleHandlers(handlers.filter(handler => (offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || handler.name === 'flag_stranger_content' || (handler.name === 'read_tool_output' && pointsBack)) && (handler.name !== END_RUN_TOOL || !ownerTurnActive)));
+      const { handlers: admittedHandlers, report: eligibility } = await offeredHandlers(handlers.filter(handler => (offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || handler.name === 'flag_stranger_content' || (handler.name === 'read_tool_output' && pointsBack)) && (handler.name !== END_RUN_TOOL || !ownerTurnActive)));
       await assertCurrent();
       const turnDirect: ReadonlySet<string> = new Set([...backgroundDirect, ...(privateOwner?.promotedTools?.() ?? [])]);
       if (eligibility.not_connected + eligibility.not_configured + eligibility.check_failed > 0) log({ trace, hop: 'tool_eligibility', ms: Date.now() - eligibilityStarted, ok: true, detail: `not_connected=${eligibility.not_connected} not_configured=${eligibility.not_configured} check_failed=${eligibility.check_failed}` });
