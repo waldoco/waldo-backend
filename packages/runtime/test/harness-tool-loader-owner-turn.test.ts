@@ -277,8 +277,9 @@ describe('the harness tool loader on the owner turn', () => {
     expect(report.anthropic_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
     // The deep reads and the phone sync are always on, so the catalogue also carries the inbox group (227 bytes, 81 tokens est).
     // Each tool is named once in its group's catalogue line: list_loops and write_skill added about 20 tokens between them, and
-    // told_today (the rest of today's record past its page) a few more.
-    expect(report.system_added_tokens_est).toBeLessThan(1_175);
+    // told_today (the rest of today's record past its page) a few more. Tools for services not set up are listed too, one
+    // catalogue for every owner (browse_act, read_drive, call_mcp_tool and the like): about 40 more.
+    expect(report.system_added_tokens_est).toBeLessThan(1_230);
     expect(report.before_tokens_est).toBeGreaterThan((report.openai_tokens_est + report.system_added_tokens_est) * 2);
   });
 });

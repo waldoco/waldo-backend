@@ -1,5 +1,6 @@
 import { appControlsRequest } from './app-controls';
 import { HEALTH_READ_TOOLS, loadedToolsBook, PHONE_TOOLS } from '../tools/loaded';
+import { servedHere } from '../tools/eligibility';
 import { appGooglePicture, googlePictures } from './app-google-picture';
 import { wearablesCatalogue } from '../health/wearables';
 import { APP_ONBOARDING_PATHS, appOnboardingRequest, ownerOnboardingHost } from './app-onboarding';
@@ -5416,15 +5417,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     const attachmentRoute = attachmentRoutes[channel];
     const turnAttachments = turnAttachmentBook();
-    const attachTools = attachmentRoute ? [attachFileHandler({ open: openWorkspace, book: turnAttachments })] : [];
-    // A chart is the app reply's chart_series part, so the app is the one surface that offers it.
+    const attachTools = [servedHere(attachFileHandler({ open: openWorkspace, book: turnAttachments }), attachmentRoute !== null)];
+    // A chart is the app reply's chart_series part, so the app is the one surface that draws it.
     const turnCharts = turnChartBook();
-    const chartTools = SURFACE_CAPABILITIES_V1[channel].charts === 'native'
-      ? [showChartHandler(turnCharts), ...(this.env.HEALTH_CHARTS === '1' ? [showHealthChartHandler(turnCharts, args => getHealthHandler(healthRead, clock, { wearHrv: this.env.HEALTH_WEAR_HRV === '1', wearAllDay: this.env.HEALTH_WEAR_ALL_DAY === '1' }).handle(args, {} as never))] : [])] : [];
-    // The planning Brief's answers to tap, offered only on a surface that draws them as chips on the row (today the app).
+    const chartTools = [showChartHandler(turnCharts), ...(this.env.HEALTH_CHARTS === '1' ? [showHealthChartHandler(turnCharts, args => getHealthHandler(healthRead, clock, { wearHrv: this.env.HEALTH_WEAR_HRV === '1', wearAllDay: this.env.HEALTH_WEAR_ALL_DAY === '1' }).handle(args, {} as never))] : [])].map(handler => servedHere(handler, SURFACE_CAPABILITIES_V1[channel].charts === 'native'));
+    // The planning Brief's answers to tap, drawn only on a surface that shows them as chips on the row (today the app).
     const planningBrief = this.env.PLANNING_BRIEF === '1';
     const cardReplies = cardReplyBook();
-    const replyOfferTools = planningBrief && SURFACE_CAPABILITIES_V1[channel].quick_replies === 'chips' ? [offerRepliesHandler(cardReplies.port)] : [];
+    const replyOfferTools = planningBrief ? [servedHere(offerRepliesHandler(cardReplies.port), SURFACE_CAPABILITIES_V1[channel].quick_replies === 'chips')] : [];
     // One skill book for every surface of this owner: the reviewed catalog, its lifecycle
     // commands and the workspace receipts reach an app, iMessage or WhatsApp turn exactly as they reach a Telegram turn. The custody key is the
     // one the owner's rows were seeded under, so a founder who linked Telegram first keeps the same skills in the app.
@@ -5581,9 +5581,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // their source), and the health reads while the owner shares body data.
     const loadedTools = loadedToolsBook(storage.kv);
     // No tool moves into the function list by what the model loaded lately or by a recent health read. The list is the
-    // core, the phone tools for an owner with the app and every health read; everything else is in the catalogue, reached
-    // through find_tools and use_tool, so the cached tool prefix does not shift from run to run.
-    const promotedTools = () => [...(this.appBound() ? PHONE_TOOLS : []), ...HEALTH_READ_TOOLS];
+    // core, the phone tools and every health read, the same for every owner (a phone tool with no phone answers no_data);
+    // everything else is in the catalogue, reached through find_tools and use_tool, so the cached tool prefix is shared.
+    const promotedTools = () => [...PHONE_TOOLS, ...HEALTH_READ_TOOLS];
     const router = { toolRounds: { store: toolRoundsStore(storage.sql), desk: async (id: string) => ledgerState(storage.sql, id) }, asyncTools: asyncToolsEnabled(this.env), jobOutcomeRows: jobOutcomeRowsEnabled(this.env), machineTime: () => this.machineTime(), undoableInward: this.env.UNDOABLE_INWARD === '1', undoableRoom: () => outsideRemindersSince(this.ctx.storage.sql, Date.now() - 86_400_000) < OUTSIDE_REMINDERS_PER_DAY,
       promotedTools, noteLoaded: (names: readonly string[]) => loadedTools.note(names, Date.now()),
       // How a loop run ended, kept from the run's start until its outcome is recorded, which logs it as the run's cost line.
