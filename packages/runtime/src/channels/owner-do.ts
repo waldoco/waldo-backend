@@ -266,6 +266,7 @@ import { appThreadsRequest, askThreadTitle, nameThread, recallReach, redactThrea
 import { stableJson } from '../context-composer/canonical';
 import { APP_CONNECT_GUIDANCE, IMESSAGE_CONNECT_GUIDANCE, WHATSAPP_CONNECT_GUIDANCE, appApprovalLink, appCaller, type ScheduledAppDelivery } from './surfaces/app';
 import { healthMemoryOn, memoryFlushHooks, setHealthMemory } from './health-memory';
+import { chainLeaf, deliveredOnChain } from './delivered-on-chain';
 import { chooseProactiveSurface, linkingAppRows, proactiveBothDefault, proactiveOnOwnerChain, proactiveSurface, unaskedRecord, proactiveSurfaceReceipt, expiredCode, boundForWhatsApp, recordSurface, supersededBy, copyOf, copySupersedes, type ChatLinks, proactiveTargets, rememberWhatsAppSubject, answersOwnerIn, ANSWERS_WHERE_ASKED, waldoFirstWaitingFor, wantedTargets, whatsappSubjects, withCopy, IMESSAGE_COPY_PREFIX, WHATSAPP_COPY_PREFIX, type ProactiveTarget } from './proactive-surface';
 import { appApprovalsRequest } from './app-approvals';
 import { WHATSAPP_LINK_CONFIRM_ACTION, whatsappLinkConfirmAction, whatsappLinkConfirmPage } from './whatsapp-link-console';
@@ -508,9 +509,6 @@ export const consoleEntry = (entry: TurnLogEntry, phases: Map<string, Record<str
   return entry.ok ? null : entry;
 };
 const LOOKUP_TRACE = 'owner-lookup';
-// The last message row of one chain. Every chain of an owner shares one history store, so the store's own leaf can sit in another chain.
-const chainLeaf = (entries: readonly ConversationEntry[], chatId: string): string | null =>
-  [...entries].reverse().find(entry => entry.chatId === chatId && entry.role !== 'compaction')?.id ?? null;
 const ALARM_FAILURES = 'owner_alarm_failures_v1';
 const ALARM_PASS_OPEN = 'owner_alarm_pass_open_v1';
 const IMESSAGE_UNRESOLVED = 'imessage_unresolved_v1';
@@ -5708,7 +5706,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const context=await this.appContext(record.owner,record.sessionHash,appTurnText(record),record.id,record.admittedAt,scope,{health:()=>health??=healthContext.latest(turn.traceId),ownerProfile:google.nameLine,...(threadOfChain(record.conversationRef)?{conversationRef:record.conversationRef}:{})});
         if(context.conversationRef!==record.conversationRef)throw new ClosedRunError();
         return context;
-      }},...(oneTimelineEnabled(this.env)?{timelineSeed:seed}:{}),
+      }},...(oneTimelineEnabled(this.env)?{timelineSeed:seed,runTimeline:(context:OwnerContextCapability)=>onTimeline()?ownerHistory(context):undefined}:{}),
       history:context=>({...ownerHistory(context),
         noteUnfinished:(line,scope)=>this.appInbox.noteLanded(scope.runId,scope.attempt,line),
         }),jobHost:this.jobHostFor(admission=>ownerChainRef('app',admission.invocation.verified_authority.principal_ref)),
@@ -6229,6 +6227,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       noteUndelivered(this.ctx.storage.kv, record, surface, clock.timezone, Date.now());
       recordSendEnded(this.ctx.storage.kv, record, surface, Date.now());
       this.output().settled(record, surface);
+      // An answer WhatsApp alone took joins the owner's own chain, the one their turns and Waldo's runs read.
+      if (delivered && record.answersOwner && surface === 'whatsapp' && oneTimelineEnabled(this.env) && this.chatsOnTimeline()) await this.appAssistantRow({ subject: this.ctx.storage.kv.get<string>('do_name') ?? '', occurrence: `delivered:${record.id}`, text: 'Record a message the owner received.' }, deliveredOnChain(record)).catch(() => log({ trace: record.trace, hop: 'delivered_on_chain', ms: 0, ok: false, code: 'unwritten' }));
       if (record.reason === 'expired' || record.reason === 'superseded') {
         const now = Date.now(), kv = this.ctx.storage.kv, settings = loops.proactivity(), whatsapp = kv.get<string>('whatsapp_subject');
         const toWhatsApp = boundForWhatsApp(record, whatsapp);
