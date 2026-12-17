@@ -6227,8 +6227,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       noteUndelivered(this.ctx.storage.kv, record, surface, clock.timezone, Date.now());
       recordSendEnded(this.ctx.storage.kv, record, surface, Date.now());
       this.output().settled(record, surface);
-      // An answer WhatsApp alone took joins the owner's own chain, the one their turns and Waldo's runs read.
-      if (delivered && record.answersOwner && surface === 'whatsapp' && oneTimelineEnabled(this.env) && this.chatsOnTimeline()) await this.appAssistantRow({ subject: this.ctx.storage.kv.get<string>('do_name') ?? '', occurrence: `delivered:${record.id}`, text: 'Record a message the owner received.' }, deliveredOnChain(record)).catch(() => log({ trace: record.trace, hop: 'delivered_on_chain', ms: 0, ok: false, code: 'unwritten' }));
+      // An answer a chat took under its own message ids (WhatsApp's) joins the owner's chain; an outage leaves it off, logged.
+      if (delivered && record.answersOwner && record.providerMessageIds?.some(Boolean) && oneTimelineEnabled(this.env) && this.chatsOnTimeline()) await this.appAssistantRow({ subject: this.ctx.storage.kv.get<string>('do_name') ?? '', occurrence: `delivered:${record.id}`, text: 'Record a message the owner received.' }, deliveredOnChain(record)).catch(() => log({ trace: record.trace, hop: 'delivered_on_chain', ms: 0, ok: false, code: 'unwritten' }));
       if (record.reason === 'expired' || record.reason === 'superseded') {
         const now = Date.now(), kv = this.ctx.storage.kv, settings = loops.proactivity(), whatsapp = kv.get<string>('whatsapp_subject');
         const toWhatsApp = boundForWhatsApp(record, whatsapp);
