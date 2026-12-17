@@ -1,6 +1,7 @@
 import { compactionMessage, conversationModelMessages, WALDO_CHAT_MODEL, type ConversationCovers, type ConversationEntry, type ConversationModelMessage, type ConversationTree } from '@waldo/contracts';
 import type { ClaimGrounding } from '../memory/claims';
 import { CONTEXT_BUDGET, contextBudget } from './context-budget';
+import { stampAt, zoneLog } from './stamps';
 import { CONVERSATION_INPUT_BUDGET_TOKENS, conversationInputBudgetTokens, estimateMessageTokens, steppedWindowStart, windowModelMessages, type ConversationWindowStats } from './window';
 
 // A compaction row summarises the oldest part of a chain so the model's view becomes [summary] + [a verbatim tail]; the
@@ -25,24 +26,30 @@ export const COMPACTION = {
   // stays testable on its own; a deploy's settings (compactionSettings) always step.
   steppedWindow: false,
   steppedTarget: CONTEXT_BUDGET.steppedTarget,
+  // When each row was written, for the model's view (conversation/stamps.ts); absent, rows carry no date.
+  stamp: undefined as ((at: number) => string) | undefined,
 };
 export type CompactionSettings = typeof COMPACTION;
 const SURFACE_NAMES: Readonly<Record<string, string>> = { whatsapp: 'WhatsApp', telegram: 'Telegram', imessage: 'iMessage' };
-// The label depends only on the row, never on the surface of the turn reading it, so the history's bytes, and the provider's
-// cache of them, are the same whichever surface the owner writes on next. It is for the model's view only and is never stored.
-// Only the owner's rows carry it: on Waldo's own replies the model would learn to write it.
+// The label depends only on the row, never on the surface of the turn reading it or the clock, so the history's bytes, and the
+// provider's cache of them, are the same whichever surface the owner writes on next. It is for the model's view only and is
+// never stored. Without a stamp only the owner's rows name their chat; with one, every row says when it was written and, off
+// the app, where, Waldo's own included, so a run can tell what it said on WhatsApp last week from what it said today.
 const labelled = (settings: CompactionSettings) => (entry: ConversationEntry): ConversationEntry => {
-  const name = settings.surfaceLabels && entry.role === 'user' ? SURFACE_NAMES[entry.surface] : undefined;
-  if (!name) return entry;
-  const label = `[on ${name}] `;
+  const when = settings.stamp && entry.role !== 'compaction' && entry.createdAt ? settings.stamp(entry.createdAt) : undefined;
+  const name = settings.surfaceLabels && (entry.role === 'user' || when !== undefined) ? SURFACE_NAMES[entry.surface] : undefined;
+  if (!name && !when) return entry;
+  const label = `[${[when, name ? `on ${name}` : undefined].filter(Boolean).join(', ')}] `;
   return entry.modelProjection.mode === 'replace' ? { ...entry, modelProjection: { mode: 'replace', payload: label + entry.modelProjection.payload } }
     : { ...entry, modelPayload: label + entry.modelPayload };
 };
 // Only the exact value "on" turns compaction on, so an unset or mistyped deploy var keeps it off. A chat's history is held
 // to the history budget, in steps, either way.
-export const compactionSettings = (env: Readonly<{ WALDO_COMPACTION?: string; WALDO_HISTORY_BUDGET_TOKENS?: string; WALDO_STEPPED_WINDOW_TARGET?: string }>): CompactionSettings => {
+// With the owner's storage, rows are stamped with when they were written, in the zone the owner was in then.
+export const compactionSettings = (env: Readonly<{ WALDO_COMPACTION?: string; WALDO_HISTORY_BUDGET_TOKENS?: string; WALDO_STEPPED_WINDOW_TARGET?: string; WALDO_OWNER_TIMEZONE?: string }>, kv?: Pick<DurableObjectStorage['kv'], 'get' | 'put'>): CompactionSettings => {
   const budget = contextBudget(env);
-  return { ...COMPACTION, enabled: env.WALDO_COMPACTION === 'on', steppedWindow: true, steppedTarget: budget.steppedTarget, budgetTokens: budget.historyTokens };
+  return { ...COMPACTION, enabled: env.WALDO_COMPACTION === 'on', steppedWindow: true, steppedTarget: budget.steppedTarget, budgetTokens: budget.historyTokens,
+    ...(kv ? { stamp: stampAt(zoneLog(kv, kv.get<string>('timezone') ?? env.WALDO_OWNER_TIMEZONE ?? 'UTC', Date.now())) } : {}) };
 };
 
 export const COMPACTION_SUPERSEDED_MARKER = '[superseded summary]';
