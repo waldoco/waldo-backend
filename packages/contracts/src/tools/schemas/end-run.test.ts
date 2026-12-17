@@ -39,6 +39,14 @@ describe('end_run arguments', () => {
     expect(spacing(7.5)).toBe(false);
     expect(spacing(15, '')).toBe(false);
   });
+  it('takes the mail that waits for the next run: labels, addresses or @domains, and the owner\'s own mail actions', () => {
+    const wait = (timer: Record<string, unknown>) => endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [{ op: 'mail_wait', reason: 'offers the owner never opens', ...timer }] }).success;
+    expect(wait({ labels: ['CATEGORY_PROMOTIONS'], senders: ['News@Shop.example', '@deals.example'] })).toBe(true);
+    expect(wait({ labels: [], senders: [], owner_mail_actions: true })).toBe(true);
+    expect(wait({ labels: ['CATEGORY_PROMOTIONS'], senders: ['not an address'] })).toBe(false);
+    expect(wait({ labels: ['CATEGORY_PROMOTIONS'] })).toBe(false);
+    expect(wait({ labels: [], senders: [], reason: '' })).toBe(false);
+  });
   it('takes the effort for the runs Waldo starts, and an effort for the one run a timer starts', () => {
     const timers = (timer: Record<string, unknown>) => endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [timer] }).success;
     for (const level of ['low', 'medium', 'high']) expect(timers({ op: 'effort', level, reason: 'a quiet stretch' })).toBe(true);

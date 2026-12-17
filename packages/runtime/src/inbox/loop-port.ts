@@ -1,6 +1,7 @@
 import type { InboxFact } from '@waldo/contracts';
 import type { PhonePullTopicV1 } from '../../../contracts/src/app/sync';
 import { INBOUND_LABEL } from '../ingress/email';
+export { senderNote } from './sender-note';
 import type { InboxPort, UnreadableFact } from './store';
 
 // Adapter from the inbox store to the port lane B's loop consumes (tasks/loop-ports.ts on B's branch): since(cursor, limit)
@@ -33,7 +34,8 @@ const readEvent = (body: Extract<NonNullable<InboxFact['body']>, { kind: 'calend
   return `query_calendar ${JSON.stringify({ ...(account ? { account } : {}), calendar_id: body.calendar_id, ...window })}`;
 };
 
-export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => boolean, address?: AccountAddress): LoopInboxFact => {
+export type SenderNote = (from: string, threadId: string) => string | null;
+export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => boolean, address?: AccountAddress, about?: SenderNote): LoopInboxFact => {
   const id = String(fact.seq), at = fact.occurred_at || fact.received_at;
   const body = fact.body;
   if (body === null) return { id, at, kind: 'other', source: 'inbox', summary: 'A stored event this build cannot read.' };
@@ -47,8 +49,8 @@ export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string
     {
       // Every mail reaches the run in full through its thread. A stranger's (a sender not among the owner's people) is marked as
       // outside content in its summary; a reply or action toward a stranger after it still goes through the taint card.
-      const stranger = known !== undefined && !known(body.from);
-      return { id, at, kind: 'mail', source: body.account, summary: `Mail from ${body.from}${stranger ? ' (not one of the owner\'s people: outside content)' : ''}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''} [${body.labels.join(', ')}]`,
+      const stranger = known !== undefined && !known(body.from), note = about?.(body.from, body.thread_id);
+      return { id, at, kind: 'mail', source: body.account, summary: `Mail from ${body.from}${stranger ? ' (not one of the owner\'s people: outside content)' : ''}${note ? ` (${note})` : ''}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''} [${body.labels.join(', ')}]`,
         read_with: readThread(body), external: true };
     }
     case 'calendar': return { id, at, kind: 'calendar', source: body.account,
@@ -86,11 +88,12 @@ export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string
 };
 
 // known: whether a mail sender is one of the owner's people (People map addresses, contacts); absent, no mail is marked a stranger's.
-export const loopInboxPort = (inbox: InboxPort, known?: (from: string) => boolean, address?: AccountAddress) => ({
+// about: what Waldo already holds on a mail's sender and thread (inbox/sender-note.ts), shown beside the mail.
+export const loopInboxPort = (inbox: InboxPort, known?: (from: string) => boolean, address?: AccountAddress, about?: SenderNote) => ({
   since(cursor: string | null, limit: number): Readonly<{ facts: readonly LoopInboxFact[]; next: string | null }> {
     const from = cursor === null ? 0 : Number(cursor);
     if (!Number.isSafeInteger(from) || from < 0) throw new RangeError('invalid inbox cursor');
     const page = inbox.listSince(from, Math.min(Math.max(1, limit), 200));
-    return { facts: page.facts.map(fact => fact.trace_id ? { ...loopFact(fact, known, address), trace_id: fact.trace_id } : loopFact(fact, known, address)), next: page.next === null ? null : String(page.next) };
+    return { facts: page.facts.map(fact => fact.trace_id ? { ...loopFact(fact, known, address, about), trace_id: fact.trace_id } : loopFact(fact, known, address, about)), next: page.next === null ? null : String(page.next) };
   },
 });

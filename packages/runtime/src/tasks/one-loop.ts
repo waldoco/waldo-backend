@@ -6,6 +6,7 @@ import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type ReasoningEff
 import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
 import { runMomentText, runStandingText, whatsAhead, type InventoryLine } from '../prompt/run-context';
+import { mailWaitFact } from './mail-wait';
 import { BEAT_PREFIX, FACTS_MERGE_MS, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxFact, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
@@ -124,6 +125,7 @@ const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId
     if (timer.op === 'rhythm') { deps.jobs.setRhythm({ day_minutes: timer.day_minutes, night_minutes: timer.night_minutes }); continue; }
     if (timer.op === 'facts_spacing') { deps.jobs.setFactsSpacing(timer.minutes); continue; }
     if (timer.op === 'effort') { deps.jobs.setEffort(timer.level); continue; }
+    if (timer.op === 'mail_wait') { deps.jobs.setMailWait({ labels: timer.labels, senders: timer.senders, owner_mail_actions: timer.owner_mail_actions === true }); continue; }
     const at = Math.max(floor, epochOf(timer.at, deps.zone()));
     if (timer.op === 'move') await deps.jobs.move(timer.id, at, 'model');
     else await deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model', ...(timer.effort ? { effort: timer.effort } : {}) });
@@ -185,7 +187,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: [...await deps.told.today(zone, at), ...(deps.outbox.pending?.() ?? []).map(send => ({ at: send.at, surface: 'the outbox, not delivered yet', kind: 'said' as const,
       words: send.deliverAt === undefined ? send.words : `(waits for the end of the owner's quiet hours) ${send.words}` }))],
-    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), effortFact(deps.jobs.effort(), deps.defaultEffort?.()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
+    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), mailWaitFact(deps.jobs.mailWait(), deps.jobs.rhythm()), effortFact(deps.jobs.effort(), deps.defaultEffort?.()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
     ahead: whatsAhead({ now: at, zone, inventory, ...(deps.openLoops ? { loops: deps.openLoops() } : {}), extra: await deps.ahead?.() ?? [] }),
   };
   const standing = runStandingText(base);

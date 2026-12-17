@@ -10,6 +10,7 @@ import { AnthropicMessagesAdapter } from '../src/llm/anthropic';
 import { OpenAIResponsesAdapter, type OpenAIResponsesClient } from '../src/llm/openai';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
+import { withoutHostLabel } from '../src/conversation/compaction';
 import { HARNESS_TOOLS_LINE } from '../src/prompt/messaging-behavior';
 import { FIND_TOOLS, USE_TOOL } from '../src/tools/loader';
 import { ensureSchema } from '../src/tracer/schema';
@@ -77,7 +78,7 @@ const ownerTurns = async (name: string, flags: Flags, said: readonly string[], i
         expect(sent.status).toBe(202);
         const { message_id: message } = await sent.json() as { message_id: string };
         await vi.waitFor(() => expect(state.storage.kv.get<{ state: string }>(`app:inbox-record:${message}`)?.state).toBe('completed'), { timeout: 10_000, interval: 20 });
-        turns.push(model.requests.slice(before).filter((request) => request.tools?.length && request.messages.at(-1)?.content.startsWith(text)));
+        turns.push(model.requests.slice(before).filter((request) => request.tools?.length && withoutHostLabel(request.messages.at(-1)?.content ?? '').startsWith(text)));
       }
       inspect?.(state);
     } finally { await state.storage.deleteAlarm(); }
@@ -119,7 +120,8 @@ describe('the cached prefix from one owner message to the next, on the real owne
     expect(JSON.stringify(b.tools)).toBe(JSON.stringify(a.tools));
     expect(b.instructions).toBe(a.instructions);
     const input = b.input as { role: string; content: string }[];
-    expect(input[0]).toEqual({ role: 'user', content: said[0] });
+    // The first message carries the date it was written.
+    expect(input[0]).toEqual({ role: 'user', content: `[Mon 4 Nov 2030 09:00 +00:00] ${said[0]}` });
     const [x, y] = [await anthropicBody(sent(first!)), await anthropicBody(sent(second!))];
     expect(JSON.stringify(y.tools)).toBe(JSON.stringify(x.tools));
     expect(JSON.stringify(y.system)).toBe(JSON.stringify(x.system));
@@ -128,7 +130,7 @@ describe('the cached prefix from one owner message to the next, on the real owne
 
 describe('the harness tool loader on the owner turn', () => {
   const ASKED = 'log my lunch and show my reminders';
-  const isReply = (request: LLMGatewayRequest['request']) => Boolean(request.tools?.length) && request.messages.at(-1)!.content.startsWith(ASKED);
+  const isReply = (request: LLMGatewayRequest['request']) => Boolean(request.tools?.length) && withoutHostLabel(request.messages.at(-1)!.content).startsWith(ASKED);
 
   it('loads definitions as a tool result and calls through use_tool, with one tool list every round', async () => {
     model.respond = (request) => {
@@ -161,7 +163,7 @@ describe('the harness tool loader on the owner turn', () => {
   it('withdraws a stale card in the first round, with no find_tools', async () => {
     const WITHDRAW = 'withdraw your stale card';
     model.respond = (request) => {
-      if (!request.tools?.length || !request.messages.at(-1)!.content.startsWith(WITHDRAW)) return undefined;
+      if (!request.tools?.length || !withoutHostLabel(request.messages.at(-1)!.content).startsWith(WITHDRAW)) return undefined;
       if (request.tool_turns?.length) return { text: 'Withdrawn.' };
       return { text: '', tool_calls: [{ call_id: 'w1', name: 'raise_approval', arguments: JSON.stringify({ operation: 'withdraw', approval_id: 'p-stale-1', reason: 'superseded by the revised draft' }) }] };
     };

@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
+import { withoutHostLabel } from '../src/conversation/compaction';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
 import type { AppInboxRecord } from '../src/channels/app-inbox';
@@ -22,7 +23,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
   const gateway = { async complete({ request }: import('../src/llm/provider').LLMGatewayRequest) {
     const done = (text: string) => ({ ok: true as const, data: { model: request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (request.response_format) return done('{}');
-    const said = String(request.messages.at(-1)?.content ?? '');
+    const said = withoutHostLabel(String(request.messages.at(-1)?.content ?? ''));
     // A turn is told by how its message opens: an apply turn opens with its report and carries what the owner said since, and the owner's turn carries every new fact, the other report's included.
     const turn = said.startsWith('Quick one') ? 'owner' : said.includes('"First report"') ? 'report:first' : said.includes('"Second report"') ? 'report:second' : 'other';
     if (model.turns.at(-1) !== turn) model.turns.push(turn);
