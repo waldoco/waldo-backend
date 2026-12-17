@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
+import { withoutHostLabel } from '../src/conversation/compaction';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { appHistoryResultV1Schema, appMessageReceiptV1Schema } from '../../contracts/src/app/core';
 import type { LLMGatewayRequest } from '../src/llm/provider';
@@ -15,7 +16,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
   const gateway = { async complete({ request }: LLMGatewayRequest) {
     const done = (fields: object) => ({ ok: true as const, data: { model: request.model, text: '', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0, ...fields } });
     if (request.response_format) return done({ text: request.response_format.name === 'task_source_scope' ? '{"decision":"retain","sources":[]}' : '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[]}' });
-    const said = String(request.messages.at(-1)?.content ?? '');
+    const said = withoutHostLabel(String(request.messages.at(-1)?.content ?? ''));
     script.requests.push(said);
     const turns = request.tool_turns ?? [];
     for (const turn of turns) if (turn.call.name === 'owner_message_heard' && !script.heard.includes(turn.output)) script.heard.push(turn.output);

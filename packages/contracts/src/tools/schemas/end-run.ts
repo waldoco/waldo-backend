@@ -6,7 +6,7 @@ import { reasoningEffortSchema } from '../../model/roster';
 // end_run: how a run Waldo started (a timed or event run of the loop, a reminder or check-back, a day card, an update, a
 // finished task's result) ends, as the model chooses it. send and ask_owner carry the words the owner gets; nothing_to_send and
 // follow_up send nothing now. A follow-up either runs again at `until` (owner's local time) with the reason as its note, or
-// rests on a reminder or loop set before the run ends. timers set follow-ups, move or skip the day's runs, or set the heartbeat's rhythm, the spacing of facts runs and the effort of the runs Waldo starts (one timer's run may carry its own); safety marks words
+// rests on a reminder or loop set before the run ends. timers set follow-ups, move or skip the day's runs, or set the heartbeat's rhythm, the spacing of facts runs, the mail that waits for the next run and the effort of the runs Waldo starts (one timer's run may carry its own); safety marks words
 // for someone who may act on thoughts of self-harm or be in a medical emergency, and delivery adds their country's number. The
 // reason is for the run's own record; the owner never sees it. Which end fits is the model's call; the host bounds only the shape.
 export const RUN_END_OUTCOMES = ['send', 'ask_owner', 'nothing_to_send', 'follow_up'] as const;
@@ -26,6 +26,13 @@ const minutes = z.number().int().min(RHYTHM_MIN_MINUTES).max(RHYTHM_MAX_MINUTES)
 // How long new facts wait after a run before the next one reads them together, in whole minutes; 0 wakes on the next fact.
 // The ceiling (a century) only keeps the due time a whole number the schedule table holds; it is not a limit on Waldo's choice.
 export const FACTS_SPACING_MAX_MINUTES = 100 * 365 * 24 * 60;
+// Mail that waits for the next run instead of waking one: Gmail labels (an inbox tab such as CATEGORY_PROMOTIONS, or a label of
+// the owner's) and senders (an address, or "@domain" for all of a domain), chosen by the model. Each set replaces the last; empty
+// lists clear it. A label never holds back a sender among the owner's people; a named sender is held as named.
+export const MAIL_WAIT_LABELS_MAX = 20;
+export const MAIL_WAIT_SENDERS_MAX = 100;
+const mailWaitLabel = z.string().trim().min(1).max(128);
+const mailWaitSender = z.string().trim().toLowerCase().regex(/^([^@\s<>]+@|@)[^@\s<>]+\.[^@\s<>]+$/, 'an address, or @domain');
 export const runTimerSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('add'), at: localTime, note, effort: reasoningEffortSchema.optional() }),
   z.strictObject({ op: z.literal('move'), id: z.string().min(1).max(200), at: localTime }),
@@ -33,6 +40,8 @@ export const runTimerSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('rhythm'), day_minutes: minutes, night_minutes: minutes, reason: note }),
   z.strictObject({ op: z.literal('facts_spacing'), minutes: z.number().int().min(0).max(FACTS_SPACING_MAX_MINUTES), reason: note }),
   z.strictObject({ op: z.literal('effort'), level: reasoningEffortSchema, reason: note }),
+  z.strictObject({ op: z.literal('mail_wait'), labels: z.array(mailWaitLabel).max(MAIL_WAIT_LABELS_MAX), senders: z.array(mailWaitSender).max(MAIL_WAIT_SENDERS_MAX),
+    owner_mail_actions: z.boolean().optional(), reason: note }),
 ]);
 export type RunTimer = z.infer<typeof runTimerSchema>;
 export const RUN_SAFETY_KINDS = ['self_harm', 'medical_emergency'] as const;

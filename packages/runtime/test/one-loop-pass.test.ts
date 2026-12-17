@@ -663,6 +663,19 @@ describe('facts spacing: mail read together, not a run per mail', () => {
       expect((await h.deps.jobs.factsArrived()).due_at).toBe(at(3) + 40 * 60_000);
     });
   });
+  it('Waldo names the mail that waits for its next run at the end of a run, and the next run sees the rule', async () => {
+    await inObject('mail-wait-model', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend('offers the owner never opens', { timers: [{ op: 'mail_wait', labels: ['CATEGORY_PROMOTIONS'], senders: ['news@shop.example'], reason: 'the owner never opens these' }] }));
+      h.clock.now = at(1); mail(h, 'f1'); await h.deps.jobs.factsArrived();
+      h.clock.now = at(3); await h.pass();
+      expect(h.prompts[0]).toContain('"op":"mail_wait"');
+      expect(h.prompts[0]).toContain('Every new mail can wake a run');
+      expect(h.deps.jobs.mailWait()).toEqual({ labels: ['CATEGORY_PROMOTIONS'], senders: ['news@shop.example'], owner_mail_actions: false });
+      await h.deps.jobs.arm({ id: 'follow_up:look', kind: 'follow_up', due_at: at(30), note: 'Look again.', set_by: 'model' });
+      h.clock.now = at(30); await h.pass();
+      expect(h.prompts[1]).toContain('Mail that waits for your next run instead of waking one: labels CATEGORY_PROMOTIONS');
+    });
+  });
   it('Waldo waiting on a reply sets the spacing to 0, and the reply wakes a run within the merge window', async () => {
     await inObject('spacing-zero', async (sql, storage) => {
       const h = harness(sql, storage, text => text.includes('mail f1')

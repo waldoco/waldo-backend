@@ -160,7 +160,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       await saysOnWhatsApp(owner(), 'My sister Priya lands Thursday at 6pm.');
       await saysInApp(owner(), state, name, 'When does she land?');
       // The model reads where it was said; the stored row keeps the owner's words as written.
-      expect(model.asked.at(-1)).toContain('[on WhatsApp] My sister Priya lands Thursday at 6pm.');
+      expect(model.asked.at(-1)).toContain('on WhatsApp] My sister Priya lands Thursday at 6pm.');
       expect(timeline(state).find(row => row.appPayload === 'My sister Priya lands Thursday at 6pm.')).toMatchObject({ modelPayload: 'My sister Priya lands Thursday at 6pm.' });
     });
   });
@@ -210,7 +210,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       expect([...state.storage.kv.list({ prefix: 'conv:' })]).toEqual(legacy);
       // The summary was made from the owner's own words on WhatsApp, labelled as such.
       expect(model.compacted).toHaveLength(1);
-      expect(model.compacted[0]).toContain('[on WhatsApp] My gym is at 7 every weekday.');
+      expect(model.compacted[0]).toContain('on WhatsApp] My gym is at 7 every weekday.');
       const seeds = timeline(state).filter(row => row.role === 'compaction');
       expect(seeds).toHaveLength(1);
       expect(timeline(state).some(row => row.role !== 'compaction' && row.appPayload === 'My gym is at 7 every weekday.')).toBe(false);
@@ -251,7 +251,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       await saysInApp(owner(), state, name, 'What does my week look like?');
       await owner().alarm().catch(() => undefined);
       expect(state.storage.kv.get(TIMELINE_CARRIED_KEY)).toBeDefined();
-      expect(model.compacted[0]).toContain('[on WhatsApp] My gym is at 7 every weekday.');
+      expect(model.compacted[0]).toContain('on WhatsApp] My gym is at 7 every weekday.');
     });
   });
 
@@ -278,7 +278,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       await saysInApp(owner(), state, name, 'How am I doing?');
       await owner().alarm().catch(() => undefined);
       expect(model.compacted).toHaveLength(1);
-      expect(model.compacted[0]).toContain('[on WhatsApp] My gym is at 7 every weekday.');
+      expect(model.compacted[0]).toContain('on WhatsApp] My gym is at 7 every weekday.');
       expect(model.compacted[0]).not.toContain('38 ms');
       const [summary] = timeline(state).filter(row => row.role === 'compaction');
       expect(summary?.modelPayload).toBe('Earlier on WhatsApp: the owner trains at 7 on weekdays; their HRV was 38 ms.');
@@ -295,14 +295,14 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       await saysOnWhatsApp(owner(), 'My dentist is on Tuesday.');
       await saysInApp(owner(), state, name, 'What does my week look like?');
       await owner().alarm().catch(() => undefined);
-      expect(model.compacted.join('')).not.toContain('[on WhatsApp]');
+      expect(model.compacted.join('')).not.toContain('on WhatsApp]');
       expect(state.storage.kv.get(TIMELINE_CARRIED_KEY)).toBeUndefined();
       state.storage.kv.put(PROACTIVE_SURFACE_KEY, 'app');
       await saysInApp(owner(), state, name, 'And on Friday?');
       await owner().alarm().catch(() => undefined);
-      const carried = model.compacted.find(input => input.includes('[on WhatsApp]'));
-      expect(carried).toContain('[on WhatsApp] My gym is at 7 every weekday.');
-      expect(carried).toContain('[on WhatsApp] My dentist is on Tuesday.');
+      const carried = model.compacted.find(input => input.includes('on WhatsApp]'));
+      expect(carried).toContain('on WhatsApp] My gym is at 7 every weekday.');
+      expect(carried).toContain('on WhatsApp] My dentist is on Tuesday.');
       expect(state.storage.kv.get(TIMELINE_CARRIED_KEY)).toBeDefined();
     });
   });
@@ -404,7 +404,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       state.storage.kv.put('telegram_subject', '7');
       await saysOnTelegram(owner(), state, name, 'My flight lands at 9.');
       await saysInApp(owner(), state, name, 'When do I land?');
-      expect(model.asked.at(-1)).toContain('[on Telegram] My flight lands at 9.');
+      expect(model.asked.at(-1)).toContain('on Telegram] My flight lands at 9.');
       await saysInApp(owner(), state, name, 'Book the hotel near the airport.');
       await saysOnTelegram(owner(), state, name, 'Which hotel was it?');
       expect(model.asked.at(-1)).toContain('Book the hotel near the airport.');
@@ -423,7 +423,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       await saysInApp(owner(), state, name, 'What does my week look like?');
       await owner().alarm().catch(() => undefined);
       expect(JSON.stringify([...state.storage.kv.list({ prefix: 'conv:' })])).toBe(legacy);
-      expect(model.compacted.find(input => input.includes('[on Telegram] My gym is at 7 every weekday.'))).toBeDefined();
+      expect(model.compacted.find(input => input.includes('on Telegram] My gym is at 7 every weekday.'))).toBeDefined();
       expect(state.storage.kv.get(TIMELINE_CARRIED_KEY)).toBeDefined();
     });
   });
@@ -436,7 +436,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       restart({ ...ON, ...TELEGRAM, WALDO_COMPACTION: 'on' });
       await saysOnTelegram(owner(), state, name, 'Plan my week.');
       expect(timeline(state).filter(row => row.role === 'compaction')).toHaveLength(1);
-      expect(model.compacted.find(input => input.includes('[on Telegram] My gym is at 7 every weekday.'))).toBeDefined();
+      expect(model.compacted.find(input => input.includes('on Telegram] My gym is at 7 every weekday.'))).toBeDefined();
     });
   });
 
@@ -520,7 +520,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       expect(model.asked.at(-1)).not.toContain('Priya lands Thursday');
       await saysOnWhatsApp(owner(), 'Anything else?');
       expect(model.asked.at(-1)).toContain('My sister Priya lands Thursday at 6pm.');
-      expect(model.asked.at(-1)).not.toContain('[on WhatsApp]');
+      expect(model.asked.at(-1)).not.toContain('on WhatsApp]');
     });
   });
 });
