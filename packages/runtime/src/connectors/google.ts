@@ -259,7 +259,8 @@ export const googleErrorReason = (body: unknown): GoogleErrorReason | undefined 
 };
 export type CalendarChange = Omit<CalendarItem, 'status'> & Readonly<{ status: string; created: string }>;
 // labels: Gmail's labels on the message, its inbox tab (CATEGORY_UPDATES, CATEGORY_PROMOTIONS...) among them.
-export type MailItem = Readonly<{ id: string; thread_id: string; from: string; subject: string; snippet: string; at: string; labels?: readonly string[] }>;
+// to and cc name who a message went to, so the owner's sent mail shows who they write to.
+export type MailItem = Readonly<{ id: string; thread_id: string; from: string; to?: string; cc?: string; subject: string; snippet: string; at: string; labels?: readonly string[] }>;
 // What changed in the mailbox since a history id. A cursor Google no longer knows is re-based on the mailbox's current
 // history id with no changes; the caller reads the gap the older way.
 export type MailLabelChange = Readonly<{ message_id: string; thread_id: string; change: 'read' | 'archived' | 'starred' }>;
@@ -931,10 +932,11 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
     return messages.map((message) => message.id);
   };
   const mailItems = (ids: readonly string[]): Promise<readonly MailItem[]> => Promise.all(ids.map(async (id) => {
-    const message = await call(`${GMAIL}/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`) as { threadId?: string; snippet?: string; internalDate?: string; labelIds?: unknown; payload?: { headers?: { name: string; value: string }[] } };
+    const message = await call(`${GMAIL}/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject`) as { threadId?: string; snippet?: string; internalDate?: string; labelIds?: unknown; payload?: { headers?: { name: string; value: string }[] } };
     const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
     const labels = Array.isArray(message.labelIds) ? message.labelIds.filter((label): label is string => typeof label === 'string' && label.length <= 256) : [];
-    return { id, thread_id: message.threadId ?? '', from: header('From'), subject: header('Subject'), snippet: message.snippet ?? '', at: new Date(Number(message.internalDate ?? 0)).toISOString(), ...(labels.length ? { labels } : {}) };
+    const to = header('To'), cc = header('Cc');
+    return { id, thread_id: message.threadId ?? '', from: header('From'), ...(to ? { to } : {}), ...(cc ? { cc } : {}), subject: header('Subject'), snippet: message.snippet ?? '', at: new Date(Number(message.internalDate ?? 0)).toISOString(), ...(labels.length ? { labels } : {}) };
   }));
   const threadPage = async (threadId: string, limit: number, cursor?: string, read?: ThreadRead): Promise<Readonly<{messages:readonly ThreadMessage[];cursor:string|null}>> => {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) throw new Error('invalid thread page limit');

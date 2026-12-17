@@ -18,6 +18,7 @@ import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 import type { RoundInput } from '../conversation/tool-rounds';
 import type { LoopCheckpoints } from './loop-checkpoint';
 import type { LineBook } from './loop-run';
+import { PEOPLE_PASS_DELAY_MS, PEOPLE_PASS_ID, PEOPLE_PASS_NOTE, runReadOutside, type NotePassInput } from '../memory/owner-note';
 
 // One alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
 // gets (prompt/run-context.ts); the model's outcome decides what happens. Code keeps only fences: one run at a time (the
@@ -32,6 +33,8 @@ export const RUN_CONTEXT_CAP = Math.min(...(Object.keys(MODEL_CONTEXT_SPECS) as 
 export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
 export const MIN_TIMER_MS = 5 * 60_000;
+// The note pass gets its own deadline after the run, so a run that used its time still leaves its note.
+const NOTE_PASS_MS = 2 * 60_000;
 const BRIEF_PREFIX = 'baseline:brief:';
 export const BRIEF_OFF_REASON = 'the owner turned the daily Brief off';
 export const CHECK_UPS_OFF_REASON = 'the owner turned check-ups off for this event';
@@ -100,6 +103,9 @@ export type OneLoopDeps = Readonly<{
   // The effort a loop run asks for when Waldo has set none, shown to the run beside the one it set; absent, the run is told
   // only that it runs at the model's default.
   defaultEffort?: () => ReasoningEffort | undefined;
+  // The note pass (memory/owner-note.ts): after the run, still under its lease, the model brings the profile up to date from
+  // what the run was shown and did. It never throws: a pass that fails logs itself and the run stands as settled.
+  notePass?: (input: NotePassInput, scope: RunEffectScope) => Promise<void>;
 }>;
 export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline' | 'beat'; held: 'owner' | 'wake' | 'breaker' | null; until?: string }>;
 // trigger and fact_kinds say what started the run and what it was shown, for the run's cost line (owner-do run_cost).
@@ -277,6 +283,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     }
   }
   if (!told && made.length) deps.untold?.add(made);
+  if (deps.notePass) await deps.notePass({ trace, context: text, rounds: ran, end, outside: runReadOutside(shown.some(fact => fact.external === true), ran) }, deps.lease.scope(trace, deps.now() + NOTE_PASS_MS));
   for (const due of dueRows) deps.jobs.complete(due.id, settled.reason ?? undefined);
   // A run that read the facts starts the spacing for the ones behind it; a fenced or failed run read nothing.
   deps.jobs.ran(at);
@@ -356,7 +363,7 @@ export const syncLoopDue = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone
   if (deps.checkUps) await syncCheckUpWakes(deps.jobs, deps.checkUps.book, deps.now(), deps.zone());
 };
 
-// Seeds the day's baseline, the heartbeat, the memory reviews and the open loops' due wakes; called on every alarm pass with the switch on,
+// Seeds the day's baseline, the heartbeat, the memory reviews, the one-time people pass and the open loops' due wakes; called on every alarm pass with the switch on,
 // and idempotent.
 export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'lifeReview' | 'openLoops' | 'checkUps'>): Promise<void> => {
   const zone = deps.zone(), was = deps.jobs.seededZone();
@@ -365,5 +372,6 @@ export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' |
   await seedBaseline(deps.jobs, deps.now(), zone, deps.baseline?.());
   await placeBeat(deps.jobs, deps.now(), deps.zone(), deps.baseline?.(), true);
   if (deps.lifeReview) for (const which of ['night', 'week'] as const) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
+  await deps.jobs.arm({ id: PEOPLE_PASS_ID, kind: 'follow_up', due_at: deps.now() + PEOPLE_PASS_DELAY_MS, note: PEOPLE_PASS_NOTE, set_by: 'baseline' });
   await syncLoopDue(deps);
 };

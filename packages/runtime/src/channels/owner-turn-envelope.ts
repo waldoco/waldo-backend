@@ -5,6 +5,7 @@ import type { TurnTimer } from './owner-turn-types';
 import type { turnControl } from './turn-control';
 import type { ReplyStream } from '../conversation/reply-stream';
 import type { OwnerContextCapability } from '../context-composer/owner-turn';
+import type { NotePassInput } from '../memory/note-pass-input';
 
 // Auth and provider parsing happen in adapters. This is the admitted content
 // boundary consumed by the conversation, memory and tool loop.
@@ -96,6 +97,9 @@ export type OwnerResponder = Readonly<{
   // chain named by its ref alone is a chat's own chain off the one timeline, read from the store its turns ran on, under
   // the same authority as those turns: no context.
   compactChain?(trace: string, chain: OwnerContextCapability | string, scope: RunEffectScope): Promise<void>;
+  // After a run Waldo started, the note pass (memory/owner-note.ts) under the run's own scope. Never throws: a failure is one
+  // content-free `owner_note` hop.
+  notePass?(input: NotePassInput, scope: RunEffectScope): Promise<void>;
   // The model's raw answer naming a thread from its first exchange; the caller checks it against the contract. The scope
   // is the call's own: its deadline bounds every attempt and its signal aborts the request in flight.
   threadTitle(trace: string, exchange: string, scope: RunEffectScope): Promise<string>;

@@ -1,0 +1,56 @@
+import type { ConversationModelMessage, EndRunArgs } from '@waldo/contracts';
+import type { NotePassInput } from './note-pass-input';
+export type { NotePassInput };
+import type { RoundInput } from '../conversation/tool-rounds';
+import { HEALTH_READ_TOOLS } from '../tools/loaded';
+import { USE_TOOL } from '../tools/loader';
+
+// What Waldo knows of the owner is its profile memory file, which every run sees. Each run Waldo starts ends with this pass:
+// the model reads what the run was shown and did, with memory_files as its only tool, and brings the profile up to date on
+// its own judgment, or leaves it as it is. A chat turn reaches it through the chat fact its exchange becomes, which the next
+// run reads. The pass is the files' one writer here as everywhere (memory-file-tools.ts); how close a person is stays on
+// their People entry, which the run sets with remember.
+export const OWNER_NOTE_PASS = [
+  'This run has ended. Bring your profile file up to date with what the run showed you about the owner, so every later run starts from it.',
+  'The profile is what you know of the owner: what is on their mind now (open threads, what they are waiting on, what they care about this week); the people who matter to them and why (how close each one is lives on their People entry, not here); their standing preferences, with every correction they made kept as one ("you should have told me about X" becomes how to treat X from now on); and their capacity, body and mind, against their load, work and life: what you know and what you do not know yet.',
+  'Your job is to keep their capacity matched to their load. What you do not know yet is what you ask them about when it fits, saying why it helps you read them better.',
+  'Write profile whole with memory_files, passing its revision and why. Keep owner lines exactly, drop what has passed, and write nothing if this run changed nothing in it.',
+].join('\n\n');
+
+
+// A synced health reading is read live from the health plane and never kept in memory, so the pass is not shown one: a
+// health-plane read keeps its call and loses its result.
+const toolOf = (round: RoundInput): string => {
+  if (round.call.name !== USE_TOOL) return round.call.name;
+  try { const args: unknown = JSON.parse(round.call.arguments); return typeof (args as { name?: unknown })?.name === 'string' ? (args as { name: string }).name : USE_TOOL; }
+  catch { return USE_TOOL; }
+};
+const HEALTH_READ_LEFT_OUT = '(a health-plane read: its readings stay there and are read live, never kept in memory)';
+const roundText = (round: RoundInput): string =>
+  `- ${round.call.name} ${round.call.arguments}\n  -> ${HEALTH_READ_TOOLS.includes(toolOf(round)) ? HEALTH_READ_LEFT_OUT : round.output}`;
+const endText = (end: EndRunArgs | null): string => end === null
+  ? 'The run closed without ending itself.'
+  : [`The run ended: ${end.outcome}. Why: ${end.reason}`, ...(end.message ? [`What it said to the owner: ${end.message}`] : [])].join('\n');
+
+// One message: the memory files as they stand, then the run. A single user message keeps the request valid on every provider.
+export const notePassMessages = (files: string, input: NotePassInput): readonly ConversationModelMessage[] => [{ role: 'user', content: [
+  files,
+  `What the run was shown:\n${input.context}`,
+  input.rounds.length ? `What the run did:\n${input.rounds.map(roundText).join('\n')}` : 'The run called no tools.',
+  endText(input.end),
+].filter(Boolean).join('\n\n') }];
+
+// Whether the run was shown or read someone else's words: a fact from outside, or a tool result that carried outside text.
+export const runReadOutside = (factsOutside: boolean, rounds: readonly RoundInput[]): boolean =>
+  factsOutside || rounds.some(round => round.source_taint === 'external');
+
+// The one-time people pass: a timer the model may move or skip like any other, armed once per owner (its id is its key, so
+// it never comes back once it ran). Who matters is the model's read of the evidence; the owner confirms or corrects.
+export const PEOPLE_PASS_ID = 'follow_up:people_pass';
+export const PEOPLE_PASS_DELAY_MS = 30 * 60_000;
+export const PEOPLE_PASS_NOTE = [
+  'People pass, once: work out who matters most to the owner, from evidence.',
+  'Who they write to and answer (their sent mail is the strongest sign: search_communication with in:sent), who they meet (query_calendar over the last weeks: attendees, recurring one-to-ones), their contacts and favourites (search_contacts), and what they told you in chat.',
+  'Give each person you are sure of a ring with remember (inner, close or wider; a ring the owner set stays theirs), and keep the inner circle, with why, in profile.',
+  'Then ask the owner once, in one message, to confirm or correct the list, saying it helps you know whose mail and meetings come first. If their mail or calendar is not connected yet, move this until it is.',
+].join(' ');

@@ -48,6 +48,7 @@ import { modelCost, usageAnomalous, usageOf } from '../llm/pricing';
 import { InMemoryCircuitBreaker, ModelUnavailableError, modelDownReason, observedBreaker, RuntimeLLMProvider, TurnSanitiseMemo, type LLMGatewayAdapter, type RouteSpendState } from '../llm/provider';
 import { MEMORY_FILES_FLUSH, messagingSystemPrompt, ownerClockLine, unconnectedLine, VOICE_VERSION } from '../prompt/messaging-behavior';
 import { flushToMemoryFiles } from '../conversation/files-flush';
+import { notePassMessages, OWNER_NOTE_PASS } from '../memory/owner-note';
 import { assembleTurnPrompt, fenced, TURN_CONTEXT_HEADER, type TurnPrompt } from '../prompt/turn-prompt';
 import { inventoryText, type InventoryLine } from '../prompt/run-context';
 import { brainTools, offeredPlacement, TOOL_RECORDS, toolActivity } from '../tools/records';
@@ -1248,6 +1249,18 @@ export const createOwnerResponder = (
         return job.compactChain!(trace, chain, scope);
       }
       traceId = trace; await compactIfDue(typeof chain === 'string' ? chain : chain.conversationRef);
+    },
+    // After a run Waldo started: the model brings its profile up to date with memory_files alone, the files in front of it.
+    async notePass(input, scope) {
+      const handler = privateOwner?.memoryFilesTool;
+      if (!handler) return;
+      const started = Date.now();
+      try {
+        await flushToMemoryFiles({ handler, outside: input.outside,
+          step: (tools, turns) => complete(input.trace, 'memory_note', OWNER_NOTE_PASS, notePassMessages(privateOwner?.memoryFiles?.(roleModel) ?? '', input), undefined, undefined, tools, turns, roleModel, scope),
+          ctx: { ...safety, turnId: input.trace, runScope: scope, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: started }) } });
+        log({ trace: input.trace, hop: 'owner_note', ms: Date.now() - started, ok: true });
+      } catch (error) { log({ trace: input.trace, hop: 'owner_note', ms: Date.now() - started, ok: false, code: error instanceof ClosedRunError ? 'closed' : 'failed' }); }
     },
     async respond(turn, time) {
       const memoryWrites = turn.memoryWrites !== false;
