@@ -1,5 +1,6 @@
 import type { ReasoningEffort } from '@waldo/contracts';
 import type { Scheduler } from '../scheduler/multiplexer';
+import { mailWaitBook } from './mail-wait';
 
 // The brain's timed runs live in the owner object's one job table, `schedule`, as `loop_run` rows: the Scheduler
 // owns when they are due, retries a run that throws, quarantines one that keeps failing, and re-arms the shared alarm. Brief,
@@ -68,6 +69,7 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   const setFactsSpacing = (minutes: number) => { sql.exec('INSERT INTO loop_facts_spacing (slot, minutes) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET minutes = excluded.minutes', minutes); };
   // A run of the brain started now: the spacing for the facts behind it counts from here.
   const ran = (at: number) => { sql.exec('INSERT INTO loop_facts_spacing (slot, last_run_at) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET last_run_at = excluded.last_run_at', at); };
+  const mailWait = mailWaitBook(sql);
   sql.exec(RUN_EFFORT);
   const effortOf = (id: string): ReasoningEffort | null => sql.exec<{ level: ReasoningEffort }>('SELECT level FROM loop_run_effort WHERE id = ?', id).toArray()[0]?.level ?? null;
   const setEffortOf = (id: string, level: ReasoningEffort) => { sql.exec('INSERT INTO loop_run_effort (id, level) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET level = excluded.level', id, level); };
@@ -154,7 +156,7 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   sql.exec(SEEDED_ZONE);
   const seededZone = (): string | null => sql.exec<{ zone: string }>('SELECT zone FROM loop_seed_zone WHERE slot = 1').toArray()[0]?.zone ?? null;
   const setSeededZone = (zone: string) => { sql.exec('INSERT INTO loop_seed_zone (slot, zone) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET zone = excluded.zone', zone); };
-  return { arm, get, move, skip, postpone, complete, upcoming, dueBy, factsArrived, wokeByInboxOnly, armedWith, rhythm, setRhythm, factsSpacing, setFactsSpacing, effort, setEffort, runEffort, ran, seededZone, setSeededZone };
+  return { arm, get, move, skip, postpone, complete, upcoming, dueBy, factsArrived, wokeByInboxOnly, armedWith, rhythm, setRhythm, factsSpacing, setFactsSpacing, mailWait: mailWait.get, setMailWait: (rule: Parameters<typeof mailWait.set>[0]) => mailWait.set(rule, now()), effort, setEffort, runEffort, ran, seededZone, setSeededZone };
 };
 export type LoopJobs = ReturnType<typeof loopJobs>;
 

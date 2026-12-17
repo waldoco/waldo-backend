@@ -348,10 +348,10 @@ import type { MailCursorBook } from '../inbox/mail';
 import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from '../memory/owner-edits';
 import { gateHealthReads } from '../tools/health-gate';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
-import { loopInboxPort } from '../inbox/loop-port';
+import { loopInboxPort } from '../inbox/loop-port'; import { senderNote } from '../inbox/sender-note';
 import { forgetApprovedCalls, keepApprovedCall } from '../inbox/approved-call'; import { toolRoundsStore } from '../conversation/tool-rounds'; import { ledgerState } from '../conversation/turn-rounds';
 import { onboardingArrived } from '../onboarding/core-set'; import { seedKnowTheOwner } from '../onboarding/know-the-owner';
-import { FACTS_MERGE_MS, loopJobs, type FactsCause } from '../tasks/loop-jobs';
+import { FACTS_MERGE_MS, loopJobs, type FactsCause } from '../tasks/loop-jobs'; import { mailWaitBook } from '../tasks/mail-wait';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop'; import { loopCheckpoints } from '../tasks/loop-checkpoint';
 import { runLease } from '../tasks/run-lease';
 import { ownerOutput } from '../output/owner-output';
@@ -3597,8 +3597,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async loopFactsArrived(windowMs?: number, cause?: FactsCause): Promise<void> {
     await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived(windowMs, cause);
   }
-  // The inbox every writer appends to. A new fact wakes the loop in its merge window, or sooner when a writer asks.
-  private loopInbox(windowMs?: number) { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived(windowMs, 'inbox')); })); }
+  // The inbox every writer appends to. A new fact wakes the loop in its merge window, or sooner when a writer asks; mail Waldo set to wait (tasks/mail-wait.ts) wakes nothing and is read by the next run.
+  private loopInbox(windowMs?: number) { const sql = this.ctx.storage.sql; return this.output().observed(inboxStore(sql, Date.now, (_seq, body) => { if (windowMs === undefined && mailWaitBook(sql).holds(body, knownSenders(sql, () => this.phoneContacts().addresses()))) return; this.ctx.waitUntil(this.loopFactsArrived(windowMs, 'inbox')); })); }
   // The batch the ingress consumer and backfill deliver; returns how many were new.
   async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
     const inbox = this.loopInbox();
@@ -5616,7 +5616,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // The owner's own turns read what Waldo already sent first today (send-outcomes.ts).
     const dayFacts = () => sendsTodaySection(sendsDeps());
     // What the owner's day holds now (channels/now-frame.ts) and every fact no run has read yet (inbox/owner-view.ts, which the loop reads the inbox through), for each of their own messages.
-    const nowFrame = async () => nowFrameSections({ reminders: book.list(), waiting: waitingApprovals(desk.pending(Date.now())), kept: kept.read() }); const factView = ownerFactView(storage.kv, loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql, () => this.phoneContacts().addresses()), account => (identity.get<GoogleAccount[]>('google:accounts') ?? []).find(known => known.id === account && known.email.includes('@'))?.email ?? null), runLease(storage.sql, Date.now).cursor, Date.now), pendingFacts = (trace: string) => factView.lines(trace, clock.timezone);
+    const nowFrame = async () => nowFrameSections({ reminders: book.list(), waiting: waitingApprovals(desk.pending(Date.now())), kept: kept.read() }); const factView = ownerFactView(storage.kv, loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql, () => this.phoneContacts().addresses()), account => (identity.get<GoogleAccount[]>('google:accounts') ?? []).find(known => known.id === account && known.email.includes('@'))?.email ?? null, senderNote(storage.sql)), runLease(storage.sql, Date.now).cursor, Date.now), pendingFacts = (trace: string) => factView.lines(trace, clock.timezone);
     // What exists and the tool that reads each, for every run: a Waldo-started run's message and the owner's own turn.
     const runInventory = async () => [
       { what: 'mail on every connected account', count: null, read_with: 'search_communication or get_communication, then read_thread with its account' },
