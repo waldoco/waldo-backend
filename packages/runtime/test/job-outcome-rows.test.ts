@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
+import { withoutHostLabel } from '../src/conversation/compaction';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
 import { traceBook } from '../src/channels/harness';
@@ -75,7 +76,7 @@ const jobPrompt = (request: string) => {
   const messages = (JSON.parse(request) as { messages: { role: string; content: unknown }[] }).messages;
   const last = [...messages].reverse().find(message => message.role === 'user')!.content;
   // As it would sit inside a stored JSON value.
-  return JSON.stringify((typeof last === 'string' ? last : JSON.stringify(last)).slice(0, 300)).slice(1, -1);
+  return JSON.stringify((typeof last === 'string' ? withoutHostLabel(last) : JSON.stringify(last)).slice(0, 300)).slice(1, -1);
 };
 // Every stored copy in the owner object: KV values and the rows of every table it can read.
 const storedText = (state: DurableObjectState) => {

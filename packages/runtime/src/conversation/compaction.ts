@@ -43,6 +43,9 @@ const labelled = (settings: CompactionSettings) => (entry: ConversationEntry): C
   return entry.modelProjection.mode === 'replace' ? { ...entry, modelProjection: { mode: 'replace', payload: label + entry.modelProjection.payload } }
     : { ...entry, modelPayload: label + entry.modelPayload };
 };
+// A row's text as it was written, without the bracket labelled() put before it in the model's view. A row that was written
+// starting with a bracket of its own keeps it when the view carries no label: callers check both forms.
+export const withoutHostLabel = (text: string): string => text.replace(/^\[[^\]\n]{1,80}\] /, '');
 // Only the exact value "on" turns compaction on, so an unset or mistyped deploy var keeps it off. A chat's history is held
 // to the history budget, in steps, either way.
 // With the owner's storage, rows are stamped with when they were written, in the zone the owner was in then.

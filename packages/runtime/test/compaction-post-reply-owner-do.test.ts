@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
+import { withoutHostLabel } from '../src/conversation/compaction';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ConversationEntry } from '@waldo/contracts';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
@@ -48,7 +49,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
       model.events.push('summary_returned');
       return answer(model.summary(JSON.stringify(request.request.messages)));
     }
-    if (format === undefined) { model.events.push(`reply:${JSON.stringify(request.request.messages.at(-1)?.content ?? '').slice(1, 30)}`); await model.onReply(); }
+    if (format === undefined) { model.events.push(`reply:${JSON.stringify(withoutHostLabel(request.request.messages.at(-1)?.content ?? '')).slice(1, 30)}`); await model.onReply(); }
     if (format === 'task_source_scope') return answer('{"decision":"retain","sources":[]}');
     if (format !== undefined) return answer('{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}');
     const call = request.request.tool_turns?.length ? undefined : model.calls.shift();
@@ -130,7 +131,7 @@ const drained = (owner: InstanceType<typeof OwnerDO>) => (owner as unknown as { 
 const stored = (state: DurableObjectState) => [...state.storage.kv.list<ConversationEntry>({ prefix: `${PREFIX}conv:` })].map(([, entry]) => entry);
 const summaries = (state: DurableObjectState) => stored(state).filter(entry => entry.role === 'compaction');
 const compactions = () => model.requests.filter(request => request.system === COMPACTION_INSTRUCTION);
-const replyTo = (text: string): Request[] => model.requests.filter(request => request.response_format === undefined && request.system !== COMPACTION_INSTRUCTION && JSON.stringify(request.messages.at(-1)?.content ?? '').includes(text));
+const replyTo = (text: string): Request[] => model.requests.filter(request => request.response_format === undefined && request.system !== COMPACTION_INSTRUCTION && JSON.stringify(withoutHostLabel(request.messages.at(-1)?.content ?? '')).includes(text));
 
 it('with the switch on, one reply past the trigger compacts the chain once; the next turn reads [summary] + tail and the transcript keeps every row', async () => {
   directory();
