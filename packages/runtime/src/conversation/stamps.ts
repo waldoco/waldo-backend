@@ -5,16 +5,16 @@
 type Kv = Pick<DurableObjectStorage['kv'], 'get' | 'put'>;
 export type ZoneSpan = Readonly<{ from: number; zone: string }>;
 export const ZONE_LOG_KEY = 'zone_log_v1';
-const ZONE_LOG_MAX = 200;
 
 const validZone = (zone: string): boolean => { try { new Intl.DateTimeFormat('en-GB', { timeZone: zone }); return true; } catch { return false; } };
 
 // The zones the owner has been in, oldest first: a new span starts when the zone in effect differs from the last one logged.
-// Rows from before the first span read in the first span's zone. The log only grows, so an old row's stamp never moves.
+// Rows from before the first span read in the first span's zone. The log only grows, one entry per move, so an old row's
+// stamp never moves.
 export const zoneLog = (kv: Kv, zone: string, now: number): readonly ZoneSpan[] => {
   const log = kv.get<ZoneSpan[]>(ZONE_LOG_KEY) ?? [];
   if (!validZone(zone) || log.at(-1)?.zone === zone) return log;
-  const next = [...log, { from: now, zone }].slice(-ZONE_LOG_MAX);
+  const next = [...log, { from: now, zone }];
   kv.put(ZONE_LOG_KEY, next);
   return next;
 };
