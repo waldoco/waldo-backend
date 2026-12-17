@@ -348,10 +348,10 @@ import type { MailCursorBook } from '../inbox/mail';
 import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from '../memory/owner-edits';
 import { gateHealthReads } from '../tools/health-gate';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
-import { loopInboxPort } from '../inbox/loop-port'; import { senderNote } from '../inbox/sender-note';
+import { loopInboxPort, senderNote } from '../inbox/loop-port';
 import { forgetApprovedCalls, keepApprovedCall } from '../inbox/approved-call'; import { toolRoundsStore } from '../conversation/tool-rounds'; import { ledgerState } from '../conversation/turn-rounds';
 import { onboardingArrived } from '../onboarding/core-set'; import { seedKnowTheOwner } from '../onboarding/know-the-owner';
-import { FACTS_MERGE_MS, loopJobs, type FactsCause } from '../tasks/loop-jobs'; import { mailWaitBook } from '../tasks/mail-wait';
+import { FACTS_MERGE_MS, loopJobs, mailHeld, type FactsCause } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop'; import { loopCheckpoints } from '../tasks/loop-checkpoint';
 import { runLease } from '../tasks/run-lease';
 import { ownerOutput } from '../output/owner-output';
@@ -3598,7 +3598,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived(windowMs, cause);
   }
   // The inbox every writer appends to. A new fact wakes the loop in its merge window, or sooner when a writer asks; mail Waldo set to wait (tasks/mail-wait.ts) wakes nothing and is read by the next run.
-  private loopInbox(windowMs?: number) { const sql = this.ctx.storage.sql; return this.output().observed(inboxStore(sql, Date.now, (_seq, body) => { if (windowMs === undefined && mailWaitBook(sql).holds(body, knownSenders(sql, () => this.phoneContacts().addresses()))) return; this.ctx.waitUntil(this.loopFactsArrived(windowMs, 'inbox')); })); }
+  private loopInbox(windowMs?: number) { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, (_seq, body) => { if (windowMs === undefined && mailHeld(this.ctx.storage.sql, body, () => this.phoneContacts().addresses())) return; this.ctx.waitUntil(this.loopFactsArrived(windowMs, 'inbox')); })); }
   // The batch the ingress consumer and backfill deliver; returns how many were new.
   async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
     const inbox = this.loopInbox();

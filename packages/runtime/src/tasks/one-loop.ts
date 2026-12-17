@@ -187,7 +187,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: [...await deps.told.today(zone, at), ...(deps.outbox.pending?.() ?? []).map(send => ({ at: send.at, surface: 'the outbox, not delivered yet', kind: 'said' as const,
       words: send.deliverAt === undefined ? send.words : `(waits for the end of the owner's quiet hours) ${send.words}` }))],
-    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), mailWaitFact(deps.jobs.mailWait()), effortFact(deps.jobs.effort(), deps.defaultEffort?.()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
+    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), mailWaitFact(deps.jobs.mailWait(), deps.jobs.rhythm()), effortFact(deps.jobs.effort(), deps.defaultEffort?.()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
     ahead: whatsAhead({ now: at, zone, inventory, ...(deps.openLoops ? { loops: deps.openLoops() } : {}), extra: await deps.ahead?.() ?? [] }),
   };
   const standing = runStandingText(base);

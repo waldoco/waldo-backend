@@ -1,6 +1,7 @@
 import type { InboxFact } from '@waldo/contracts';
 import type { PhonePullTopicV1 } from '../../../contracts/src/app/sync';
 import { INBOUND_LABEL } from '../ingress/email';
+export { senderNote } from './sender-note';
 import type { InboxPort, UnreadableFact } from './store';
 
 // Adapter from the inbox store to the port lane B's loop consumes (tasks/loop-ports.ts on B's branch): since(cursor, limit)

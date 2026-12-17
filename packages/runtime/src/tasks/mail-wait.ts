@@ -1,10 +1,10 @@
 import type { InboxFactBody } from '@waldo/contracts';
 import { INBOUND_LABEL } from '../ingress/email';
-import { fromAddress } from '../memory/people';
+import { fromAddress, knownSenders } from '../memory/people';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 // Which mail waits for Waldo's next run instead of waking one (end_run timers op "mail_wait"), as Waldo last set it: Gmail labels,
-// senders (an address or "@domain") and whether the owner's own reads, archives and stars wake it. Nothing here drops a mail:
+// senders (an address or "@domain") and whether the owner's own reads, archives and stars wait too. Nothing here drops a mail:
 // a held one is in the inbox and the next run (a heartbeat, a timer, a baseline or another fact's wake) reads it with the rest.
 export type MailWait = Readonly<{ labels: readonly string[]; senders: readonly string[]; owner_mail_actions: boolean }>;
 export const NO_MAIL_WAIT: MailWait = { labels: [], senders: [], owner_mail_actions: false };
@@ -37,10 +37,14 @@ export const mailWaitBook = (sql: Sql) => {
   };
 };
 
-// The rule as the run sees it with its standing facts, so it can read it before changing it.
-export const mailWaitFact = (rule: MailWait): string => {
+// Whether a new fact wakes no run because Waldo set its kind of mail to wait; phoneBook gives the owner's phone contacts.
+export const mailHeld = (sql: Sql, body: InboxFactBody, phoneBook: () => ReadonlySet<string>): boolean => mailWaitBook(sql).holds(body, knownSenders(sql, phoneBook));
+
+// The rule as the run sees it with its standing facts, beside how often the heartbeat reads what it holds.
+export const mailWaitFact = (rule: MailWait, rhythm: Readonly<{ day_minutes: number; night_minutes: number }>): string => {
   const parts = [...(rule.labels.length ? [`labels ${rule.labels.join(', ')} (not from the owner's people)`] : []), ...(rule.senders.length ? [`senders ${rule.senders.join(', ')}`] : []),
     ...(rule.owner_mail_actions ? ["the owner's own reads, archives and stars"] : [])];
-  return parts.length ? `Mail that waits for your next run instead of waking one: ${parts.join('; ')} (timers op "mail_wait").`
+  const when = ` Held mail is read at your next run; your heartbeat looks every ${rhythm.day_minutes} minutes in the owner's day and every ${rhythm.night_minutes} outside it.`;
+  return parts.length ? `Mail that waits for your next run instead of waking one: ${parts.join('; ')} (timers op "mail_wait").${when}`
     : 'Every new mail can wake a run; none waits for your next run (timers op "mail_wait").';
 };

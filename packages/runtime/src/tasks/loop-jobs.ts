@@ -1,6 +1,7 @@
 import type { ReasoningEffort } from '@waldo/contracts';
 import type { Scheduler } from '../scheduler/multiplexer';
 import { mailWaitBook } from './mail-wait';
+export { mailHeld } from './mail-wait';
 
 // The brain's timed runs live in the owner object's one job table, `schedule`, as `loop_run` rows: the Scheduler
 // owns when they are due, retries a run that throws, quarantines one that keeps failing, and re-arms the shared alarm. Brief,
