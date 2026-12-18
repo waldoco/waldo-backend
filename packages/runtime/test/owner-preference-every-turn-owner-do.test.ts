@@ -5,9 +5,10 @@ import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import { memoryFiles } from '../src/memory/memory-files';
 import { ensureSchema } from '../src/tracer/schema';
 
-// A standing preference kept in profile is in front of the model on every owner turn, with the instruction to follow it
-// before acting: the owner who said "show me mail before it goes to anyone else" has it read on the turn that asks Waldo to
-// handle a mail. Following it is the model's judgment; this proves it is never out of view. Synthetic fixtures only.
+// A standing preference kept in profile is in front of the model on every owner turn, with the line it follows: a send the
+// owner asked for in their own words goes, and anything else (here "Can you please look into that?", which asks for no send)
+// is shown as exact text first. The paired "send it" case is in autonomous-by-default. Following it is the model's judgment;
+// this proves it is never out of view. Synthetic fixtures only.
 const OWNER_ID = '6c2f8a1e-3b7d-4f90-a5e2-9d1c7b4e8f03';
 const BASE = 'https://directory.fixture.invalid';
 const HASH = 'd'.repeat(64);
@@ -46,7 +47,7 @@ const directory = () => vi.stubGlobal('fetch', async (input: RequestInfo | URL, 
   return new Response('unexpected', { status: 500 });
 });
 
-it('a standing preference in profile reaches every owner turn, with the instruction to follow it before acting', async () => {
+it('a standing preference in profile reaches every owner turn, with the line between a send the owner asked for and one shown first', async () => {
   directory();
   const name = 'preference-every-turn';
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
@@ -70,7 +71,8 @@ it('a standing preference in profile reaches every owner turn, with the instruct
     for (const reply of replies) {
       const seen = JSON.stringify(reply);
       expect(seen, 'the preference is in front of the model').toContain(PREFERENCE);
-      expect(seen, 'with the instruction to follow it before acting').toContain('one that asks to see something first means you show it and wait for their yes');
+      expect(seen, 'a send the owner asked for in their own words goes').toContain('judge whether the owner asked for that send in their own words');
+      expect(seen, 'anything else is shown first').toContain('When they asked you to look into, handle or check something, or did not ask for this send, show them the exact text and wait for their yes');
     }
   });
 });
