@@ -7,6 +7,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER } from '@waldo/contracts';
 import { appSubjectFor } from '../src/channels/app-api';
+import { PROACTIVE_SURFACE_KEY } from '../src/channels/proactive-surface';
 import { traceBook } from '../src/channels/harness';
 import { AnthropicMessagesAdapter } from '../src/llm/anthropic';
 import type { LLMGatewayRequest } from '../src/llm/provider';
@@ -100,12 +101,13 @@ const blocks = (body: Record<string, unknown>): string[] => {
 };
 const shared = (a: readonly string[], b: readonly string[]) => { let at = 0; while (at < a.length && at < b.length && a[at] === b[at]) at += 1; return at; };
 
-const withOwner = (name: string, run: (owner: Owner, state: DurableObjectState) => Promise<void>) =>
+const withOwner = (name: string, run: (owner: Owner, state: DurableObjectState) => Promise<void>, shape: Readonly<{ app?: boolean; surface?: string }> = {}) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (instance, state) => {
     const poolAlarm = vi.spyOn(instance as Owner, 'alarm').mockResolvedValue(undefined);
     claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
     state.storage.kv.put('do_name', name);
-    state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+    if (shape.app !== false) state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+    if (shape.surface) state.storage.kv.put(PROACTIVE_SURFACE_KEY, shape.surface);
     state.storage.kv.put('whatsapp_subject', SUBJECT);
     state.storage.kv.put('wa_last_inbound_ms', Date.now() - 60_000);
     state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
@@ -231,4 +233,53 @@ describe('the runs Waldo starts read the owner\'s one timeline', { timeout: 60_0
       for (const seen of [FIRST, ANSWER(FIRST), REPORT]) expect(history).toContain(seen);
     });
   });
+
+  // A message the outbox handed WhatsApp, reported arrived, as Meta reports it.
+  const arrive = async (owner: Owner, state: DurableObjectState, text: string) => {
+    const record = (state.storage.kv.get<Array<{ id: string; status: string; payload: { text: string }; providerMessageIds?: (string | null)[] }>>('telegram_final_outbox_v1') ?? [])
+      .find(row => row.payload.text === text)!;
+    expect(record.status).toBe('accepted');
+    const reported = await owner.fetch(new Request('https://telegram-owner/whatsapp-status', { method: 'POST', headers: { 'x-waldo-whatsapp-subject': SUBJECT },
+      body: JSON.stringify({ delivered: (record.providerMessageIds ?? []).filter(Boolean).map(id => ({ id, at: Date.now() })) }) }));
+    expect(reported.status).toBe(200);
+    return record.id;
+  };
+  for (const [shape, setup] of [['chose WhatsApp first', { surface: 'whatsapp' }], ['has no app', { app: false }]] as const) {
+    it(`an owner who ${shape} is on the same chain: a run sees their WhatsApp exchange and an earlier run's WhatsApp message, once`, async () => {
+      const name = `one-timeline-chat-first-${setup.app === false ? 'no-app' : 'whatsapp'}`;
+      await withOwner(name, async (owner, state) => {
+        const jobs = () => loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
+        await saysOnWhatsApp(owner, FIRST);
+        vi.setSystemTime(NOW + 5 * 60_000);
+        model.speak = DELIVERED;
+        await jobs().arm({ id: 'follow_up:chat-first:1', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Look in on the deck.', set_by: 'model' });
+        await passes(owner, state, () => wire.whatsappTexts.includes(DELIVERED));
+        expect(wire.whatsappTexts.filter(text => text === DELIVERED)).toHaveLength(1);
+        // Handed over is not delivered: nothing joins the chain until WhatsApp reports it arrived.
+        expect(canonicalRows(state).some(row => row.modelPayload.includes(DELIVERED))).toBe(false);
+        const id = await arrive(owner, state, DELIVERED);
+        await passes(owner, state, () => canonicalRows(state).some(row => row.modelPayload.includes(DELIVERED)));
+        type Runtime = { finalOutbox: { records(): Array<{ id: string }> }; settleFinal(record: object): Promise<void> };
+        const chat = (owner as unknown as { setup(kind: string): Runtime }).setup('whatsapp');
+        await chat.settleFinal(chat.finalOutbox.records().find(record => record.id === id)!);
+        const rows = canonicalRows(state).filter(row => row.modelPayload.includes(DELIVERED));
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ role: 'assistant', surface: 'whatsapp', modelProjection: { mode: 'include' } });
+        expect(canonicalRows(state).some(row => row.modelPayload.includes(RUN_MARK))).toBe(false);
+
+        vi.setSystemTime(NOW + 10 * 60_000);
+        model.speak = '';
+        inboxStore(state.storage.sql, Date.now).append({ dedupe_key: `weather:${name}`, occurred_at: Date.now(), body: { kind: 'weather', place: 'Pune', summary: 'rain from noon', for_hour: '2031-04-09T12:00' } });
+        const facts = await jobs().factsArrived(0, 'inbox');
+        vi.setSystemTime(Math.max(Date.now(), facts.due_at ?? Date.now()) + 1_000);
+        await passes(owner, state, () => jobs().get(facts.id)?.status !== 'armed');
+        const history = runCalls().at(-1)!.request.messages.slice(0, -1).map(message => message.content).join('\n');
+        for (const seen of [FIRST, ANSWER(FIRST), DELIVERED]) expect(history).toContain(seen);
+        expect(history).not.toContain(RUN_MARK);
+        // The owner's next WhatsApp turn reads it too.
+        await saysOnWhatsApp(owner, SECOND);
+        expect(chatCalls().at(-1)!.request.messages.map(message => message.content).join('\n')).toContain(DELIVERED);
+      }, setup);
+    });
+  }
 });
