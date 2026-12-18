@@ -70,18 +70,6 @@ describe('canonical store compaction rows', () => {
     expect(await store.compactionAttempt!('owner')).toBe(12_345);
   });
 
-  it('holds names the rows a read shows as rows: written, and newer than what the live summary covers', async () => {
-    const { store, tree, leaf } = await seeded(6);
-    expect(await store.holds(['a1', 'a6', 'never-written'])).toEqual(new Set(['a1', 'a6']));
-    const summary = compactionRow(compactionPlan(tree, leaf, null, settings)!, 'The owner prefers tea.', PRINCIPAL, 99);
-    await store.appendCompaction!(summary, null);
-    const covered = tree.get(summary.covers!.to_id)!;
-    const held = await store.holds(['a1', covered.id, 'a6']);
-    expect(held.has('a1')).toBe(false);
-    expect(held.has(covered.id)).toBe(false);
-    expect(held.has('a6')).toBe(covered.id !== 'a6');
-  });
-
   it('refuses a compaction row without covers, as a shape fault, and a transcript read leaves it out', async () => {
     const { store, tree, leaf } = await seeded(3);
     const bad = { ...compactionRow(compactionPlan(tree, leaf, null, settings)!, 'summary', PRINCIPAL, 99), covers: undefined };

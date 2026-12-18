@@ -3,6 +3,11 @@ import { holdsIn } from '../memory/forget-guard';
 import { TOOL_PERMISSIONS, toldTodayArgsSchema, triggerTypeSchema, type ToldTodayArgs, type ToolHandler } from '@waldo/contracts';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import type { OwnerClock } from '../tools/live/get-context';
+import type { ConversationEntry } from '@waldo/contracts';
+import type { CompactionSettings } from '../conversation/compaction';
+import { surelyShown } from '../conversation/run-timeline';
+
+type ChainRead = Readonly<{ entries: readonly ConversationEntry[]; leafId: string | null }>;
 
 // The told-today record: everything Waldo said or did on any surface, and what the owner said back, in words. The outbox writes
 // a row when a send is actually delivered, the brain writes one for each action it took or chose not to take, and ingress writes
@@ -184,13 +189,17 @@ const chainRowsOf = (entry: ToldRow): readonly string[] => {
   return [...entry.providerIds, ...(entry.id.startsWith('app:') ? [entry.id.slice('app:'.length)] : []),
     ...(record === null ? [] : COPY.test(record) ? [record.replace(COPY, '')] : [`delivered:${record}`])];
 };
-// The loop's port, where the run reads the owner's chain as its history: a message Waldo said that the run reads there as a row
-// is left out here, once is enough. Everything else stays: what a summary carries in its place, actions, choices not to act, the
-// owner's replies and reactions. `held` answers which chain rows the run's history shows.
-export const loopToldTodayOnChain = (store: ToldTodayStore, held: (rowIds: readonly string[]) => Promise<ReadonlySet<string>>) => ({
+// The loop's port, where the run reads the owner's chain as its history: a message Waldo said that the run is sure to read there
+// as a row (surelyShown) is left out here, once is enough. Everything else stays: one the window may have passed, one a summary
+// now carries, actions, choices not to act, the owner's replies and reactions. `chain` loads what the run loads; a read that
+// fails leaves Told today whole, and says so.
+export const loopToldTodayOnChain = (store: ToldTodayStore, chain: () => Promise<ChainRead | undefined>, settings: CompactionSettings, unread: () => void) => ({
   async today(zone: string, now: number): Promise<readonly LoopToldEntry[]> {
-    const rows = store.readDay(now, zone), candidates = [...new Set(rows.flatMap(chainRowsOf))];
-    const shown = candidates.length ? await held(candidates) : new Set<string>();
+    const rows = store.readDay(now, zone);
+    let shown: ReadonlySet<string> = new Set();
+    if (rows.some(entry => chainRowsOf(entry).length)) {
+      try { const read = await chain(); if (read) shown = surelyShown(read.entries, read.leafId, settings); } catch { unread(); }
+    }
     return loopToldToday({ ...store, readDay: () => rows.filter(entry => !chainRowsOf(entry).some(id => shown.has(id))) }).today(zone, now);
   },
 });

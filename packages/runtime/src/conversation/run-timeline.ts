@@ -1,4 +1,5 @@
-import type { ConversationEntry } from '@waldo/contracts';
+import { ConversationTree, type ConversationEntry } from '@waldo/contracts';
+import { compactedHistory, type CompactionSettings } from './compaction';
 import type { ConversationStore } from '../channels/conversation-store';
 
 // A run Waldo starts reads the owner's own chain: what they said on every surface, what Waldo answered and what reached them
@@ -37,4 +38,16 @@ export const runOnOwnerChain = (own: ConversationStore, owner: ConversationStore
       for (const entry of kept) if (entry.role !== 'compaction') ownLeaves.set(entry.chatId, entry.id);
     },
   };
+};
+
+// The rows of a chain a run is sure to read as rows: the summary's tail within the share of the window that every cut of a
+// stepped window keeps (steppedTarget of the budget, newest first), the rest of the window being left for the run's own
+// message. A row past it may still be read, or may have just stepped out; a reader that leaves out what the run reads asks
+// this, so nothing it leaves out is also missing from the history.
+export const surelyShown = (entries: readonly ConversationEntry[], leafId: string | null, settings: CompactionSettings): ReadonlySet<string> => {
+  if (leafId === null) return new Set();
+  const tree = new ConversationTree();
+  for (const entry of entries) tree.append(entry);
+  if (!tree.get(leafId)) return new Set();
+  return new Set(compactedHistory(tree, leafId, undefined, { ...settings, steppedWindow: false, budgetTokens: Math.floor(settings.budgetTokens * settings.steppedTarget) }).entryIds);
 };

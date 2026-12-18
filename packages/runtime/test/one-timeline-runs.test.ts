@@ -101,7 +101,7 @@ const blocks = (body: Record<string, unknown>): string[] => {
 };
 const shared = (a: readonly string[], b: readonly string[]) => { let at = 0; while (at < a.length && at < b.length && a[at] === b[at]) at += 1; return at; };
 
-const withOwner = (name: string, run: (owner: Owner, state: DurableObjectState) => Promise<void>, shape: Readonly<{ app?: boolean; surface?: string }> = {}) =>
+const withOwner = (name: string, run: (owner: Owner, state: DurableObjectState) => Promise<void>, shape: Readonly<{ app?: boolean; surface?: string; env?: Readonly<Record<string, string>> }> = {}) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (instance, state) => {
     const poolAlarm = vi.spyOn(instance as Owner, 'alarm').mockResolvedValue(undefined);
     claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
@@ -113,7 +113,7 @@ const withOwner = (name: string, run: (owner: Owner, state: DurableObjectState) 
     state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
     await state.storage.put('origin', 'https://fixture.invalid');
     const owner = new OwnerDO(state, { ...env, ...directory, ...whatsapp, ...STAGING, TELEGRAM_BOT_TOKEN: undefined, WALDO_OWNER_TELEGRAM_ID: undefined,
-      OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' } as never);
+      OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ...shape.env } as never);
     try { await run(owner, state); } finally { await state.storage.deleteAlarm(); poolAlarm.mockRestore(); }
   });
 
@@ -288,4 +288,29 @@ describe('the runs Waldo starts read the owner\'s one timeline', { timeout: 60_0
       }, setup);
     });
   }
+  it("a run's Told today keeps a message Waldo sent that its history no longer shows, before any summary carries it", async () => {
+    const name = 'one-timeline-told-out-of-window';
+    await withOwner(name, async (owner, state) => {
+      const jobs = () => loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
+      await saysOnWhatsApp(owner, FIRST);
+      vi.setSystemTime(NOW + 5 * 60_000);
+      model.speak = DELIVERED;
+      await jobs().arm({ id: 'follow_up:out-of-window:1', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Look in on the deck.', set_by: 'model' });
+      await passes(owner, state, () => wire.whatsappTexts.includes(DELIVERED));
+      await arrive(owner, state, DELIVERED);
+      await passes(owner, state, () => canonicalRows(state).some(row => row.modelPayload.includes(DELIVERED)));
+      model.speak = '';
+      // The owner talks on until the delivery is behind the window; no summary is on (compaction off).
+      for (let at = 1; at <= 6; at += 1) { vi.setSystemTime(NOW + (5 + at) * 60_000); await saysOnWhatsApp(owner, `Long note ${at}: ${'x'.repeat(900)}`); }
+
+      vi.setSystemTime(NOW + 20 * 60_000);
+      inboxStore(state.storage.sql, Date.now).append({ dedupe_key: `weather:${name}`, occurred_at: Date.now(), body: { kind: 'weather', place: 'Pune', summary: 'rain from noon', for_hour: '2031-04-09T12:00' } });
+      const facts = await jobs().factsArrived(0, 'inbox');
+      vi.setSystemTime(Math.max(Date.now(), facts.due_at ?? Date.now()) + 1_000);
+      await passes(owner, state, () => jobs().get(facts.id)?.status !== 'armed');
+      const run = runCalls().at(-1)!;
+      expect(run.request.messages.slice(0, -1).map(message => message.content).join('\n'), 'the delivery is behind the window').not.toContain(DELIVERED);
+      expect(toldIn(run)).toContain(DELIVERED);
+    }, { surface: 'whatsapp', env: { WALDO_COMPACTION: 'off', WALDO_HISTORY_BUDGET_TOKENS: '600' } });
+  });
 });

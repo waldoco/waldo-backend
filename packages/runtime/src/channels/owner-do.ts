@@ -6121,9 +6121,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await finalOutbox.enqueueFenced(look, work => storage.transactionSync(() => { work(); commit(); }), supersededBy(look));
     };
     // The loop book's due runs, each one plain run of the brain over the same context (tasks/one-loop.ts). The inbox is
-    // lane A's store; until output (ToldTodayPort) lands, a stand-in reads today's send outcomes.
-    // A run on the owner's chain reads what Waldo said there as rows; Told today leaves those out (told-today.ts).
-    const standInTold: ToldTodayPort = runsOnChain ? loopToldTodayOnChain(toldToday(storage.sql), ids => this.asOwnerJob('heartbeat', `told:${Date.now()}`, async () => { const admission = await this.admitOwnerJob().catch(() => undefined); return admission ? canonicalOwnerConversationStore(this.ctx.storage, createOwnerTurnContext(admission)).holds(ids) : new Set<string>(); })) : loopToldToday(toldToday(storage.sql));
+    // lane A's store; a stand-in reads today's send outcomes, leaving out those a run on the owner's chain is sure to read there.
+    const standInTold: ToldTodayPort = runsOnChain ? loopToldTodayOnChain(toldToday(storage.sql), () => this.asOwnerJob('heartbeat', `told:${Date.now()}`, async () => { const admission = await this.admitOwnerJob(), latest = new IMessageOwnerInbox(storage).latest(), alone = !this.appBound() && !this.whatsappBound() && !!latest;
+      return admission && (alone ? iMessageHistory : ownerHistory)(createOwnerTurnContext(admission, { conversationRef: alone ? latest.conversationRef : ownerChainRef('app', admission.invocation.verified_authority.principal_ref) })).load(); }), compactionSettings(this.env, storage.kv), () => log({ trace: 'told_today', hop: 'told_on_chain', ms: 0, ok: false, code: 'unread' })) : loopToldToday(toldToday(storage.sql));
     const loopLease = runLease(storage.sql, Date.now);
     const loopDeps: OneLoopDeps = {
       jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: factView.loopInbox(), told: standInTold, life: claimsLifeView(memory),

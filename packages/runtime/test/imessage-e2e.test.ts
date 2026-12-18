@@ -1483,6 +1483,10 @@ it('on the one timeline, an iMessage-only owner\'s delivered reminder joins thei
   const history = JSON.stringify((input as unknown[]).slice(0, -1));
   expect(history).toContain(REMINDER);
   expect(history).toContain('What was that about?');
+  // Read there as a row, the reminder is not told again in the run's Told today.
+  const moment = JSON.stringify((input as unknown[]).at(-1));
+  expect(moment).toContain('Told today');
+  expect(moment.slice(moment.indexOf('Told today'), moment.indexOf('New since the last run'))).not.toContain(REMINDER);
   // The run's own instructions stay off the owner's chat.
   await runInDurableObject(w.ownerStub, async (_i, state) => expect(rows(state).some(row => row.modelPayload!.includes('Look in on the call with Sam.'))).toBe(false));
 }, 20_000);
