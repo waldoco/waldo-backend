@@ -17,6 +17,7 @@ import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { LLM_TOOL_TURNS_MAX, OPENAI_PROVIDER, OWNER_MODELS } from '@waldo/contracts';
 import { presenceAuthority } from './helpers/directory-presence';
 import { nothingToSend, sends } from './helpers/run-end';
+import { peoplePassSettled } from './helpers/people-pass';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
 // a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
@@ -598,6 +599,7 @@ const beating = <T>(name: string, work: (h: Readonly<{ state: DurableObjectState
       }
     };
     const beat = () => book().armedWith(BEAT_PREFIX).map(id => book().get(id));
+    await peoplePassSettled(book());
     try { return await work({ state, owner, book, alarmAt, beat }); } finally { await state.storage.deleteAlarm(); }
   });
 const beatRuns = () => model.requests.filter(text => text.includes('This run: Heartbeat:'));

@@ -16,6 +16,7 @@ import type { EndRunArgs } from '@waldo/contracts';
 import { OversizeError } from '../src/llm/call-ceiling';
 import { runLease } from '../src/tasks/run-lease';
 import { followsUp, nothingToSend, sends } from './helpers/run-end';
+import { peoplePassSettled } from './helpers/people-pass';
 
 const inObject = <T>(name: string, work: (sql: SqlStorage, storage: DurableObjectStorage) => Promise<T> | T) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), (_i, state) => { ensureSchema(state.storage); return work(state.storage.sql, state.storage); });
@@ -258,6 +259,7 @@ describe('one loop pass', () => {
   it('runs the Brief with every new fact, speaks, and moves the cursor', async () => {
     await inObject('pass-1', async (sql, storage) => {
       const h = harness(sql, storage, () => sends('Morning. Two things today.'));
+      await peoplePassSettled(h.deps.jobs);
       h.inbox.push({ id: 'f1', at: T0, kind: 'mail', source: 'gmail', summary: 'Sam: offsite dates', read_with: 'read_mail' });
       h.inbox.push({ id: 'f2', at: T0, kind: 'health', source: 'health', summary: 'Last night\'s sleep landed' });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
@@ -488,6 +490,7 @@ describe('safe to run twice', () => {
     await inObject('twice-1', async (sql, storage) => {
       const reply = sends('Morning', { timers: [{ op: 'add', at: '2026-11-30T12:00', note: 'check in on the deck' }] });
       const h = harness(sql, storage, () => reply);
+      await peoplePassSettled(h.deps.jobs);
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await seedLoop(h.deps);
       await runLoopTimer(h.deps, 'baseline:brief:2026-11-30');

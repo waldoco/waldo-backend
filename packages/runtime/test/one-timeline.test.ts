@@ -286,7 +286,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
     });
   });
 
-  it('an owner who chose WhatsApp first is not carried by an app compaction; once they choose the app first, the WhatsApp chain is', async () => {
+  it('an owner who chose WhatsApp first is carried like any owner: their WhatsApp chain from before reaches the first summary', async () => {
     const name = 'one-timeline-cutover-whatsapp-first';
     await withOwner(name, {}, async (owner, state, restart) => {
       state.storage.kv.put(PROACTIVE_SURFACE_KEY, 'whatsapp');
@@ -295,14 +295,8 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       await saysOnWhatsApp(owner(), 'My dentist is on Tuesday.');
       await saysInApp(owner(), state, name, 'What does my week look like?');
       await owner().alarm().catch(() => undefined);
-      expect(model.compacted.join('')).not.toContain('on WhatsApp]');
-      expect(state.storage.kv.get(TIMELINE_CARRIED_KEY)).toBeUndefined();
-      state.storage.kv.put(PROACTIVE_SURFACE_KEY, 'app');
-      await saysInApp(owner(), state, name, 'And on Friday?');
-      await owner().alarm().catch(() => undefined);
-      const carried = model.compacted.find(input => input.includes('on WhatsApp]'));
-      expect(carried).toContain('on WhatsApp] My gym is at 7 every weekday.');
-      expect(carried).toContain('on WhatsApp] My dentist is on Tuesday.');
+      const carried = model.compacted.find(input => input.includes('on WhatsApp] My gym is at 7 every weekday.'));
+      expect(carried).toBeDefined();
       expect(state.storage.kv.get(TIMELINE_CARRIED_KEY)).toBeDefined();
     });
   });
@@ -387,14 +381,13 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
     });
   });
 
-  it('an owner who chose WhatsApp first for proactive work keeps WhatsApp on its own chain, where that work lands', async () => {
+  it('an owner who chose WhatsApp first for proactive work is on the same chain: what they said on WhatsApp is in their app turn', async () => {
     await withOwner('one-timeline-whatsapp-first', ON, async (owner, state) => {
       state.storage.kv.put(PROACTIVE_SURFACE_KEY, 'whatsapp');
       await saysOnWhatsApp(owner(), 'My gym is at 7 every weekday.');
       await saysInApp(owner(), state, 'one-timeline-whatsapp-first', 'When is my gym?');
-      expect(model.asked.at(-1)).not.toContain('My gym is at 7 every weekday.');
-      expect(timeline(state).map(row => row.appPayload)).not.toContain('My gym is at 7 every weekday.');
-      expect(JSON.stringify([...state.storage.kv.list({ prefix: 'conv:' })])).toContain('My gym is at 7 every weekday.');
+      expect(model.asked.at(-1)).toContain('My gym is at 7 every weekday.');
+      expect(timeline(state).map(row => row.appPayload)).toContain('My gym is at 7 every weekday.');
     });
   });
 
@@ -500,15 +493,14 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
     });
   });
 
-  it('an owner who chose WhatsApp first keeps Telegram on its own chain too', async () => {
+  it('an owner who chose WhatsApp first has Telegram on the same chain too', async () => {
     const name = 'one-timeline-telegram-whatsapp-first';
     await withOwner(name, { ...ON, ...TELEGRAM }, async (owner, state) => {
       state.storage.kv.put('telegram_subject', '7');
       state.storage.kv.put(PROACTIVE_SURFACE_KEY, 'whatsapp');
       await saysOnTelegram(owner(), state, name, 'My flight lands at 9.');
       await saysInApp(owner(), state, name, 'When do I land?');
-      expect(model.asked.at(-1)).not.toContain('My flight lands at 9.');
-      expect(JSON.stringify([...state.storage.kv.list({ prefix: 'conv:' })])).toContain('My flight lands at 9.');
+      expect(model.asked.at(-1)).toContain('My flight lands at 9.');
     });
   });
 

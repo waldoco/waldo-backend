@@ -10,6 +10,7 @@ import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { loopJobs } from '../src/tasks/loop-jobs';
 import { presenceAuthority } from './helpers/directory-presence';
+import { peoplePassSettled } from './helpers/people-pass';
 
 // A run Waldo starts keeps the owner's cache an hour only when the owner's next run is likely within it: an alarm due within
 // the hour, or a previous run in the last hour. Otherwise the hour write is never read back, so it keeps five minutes.
@@ -55,6 +56,7 @@ const loopRun = async (name: string, setup: { lastRunAgo?: number; nextDueIn?: n
   if (setup.lastRunAgo !== undefined) await state.storage.put(LAST_RUN_KEY, { at: NOW - setup.lastRunAgo, hour: false });
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
   const jobs = loopJobs(state.storage.sql, scheduler, Date.now);
+  await peoplePassSettled(jobs);
   await jobs.arm({ id: 'follow_up:cache:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
   if (setup.nextDueIn !== undefined) await jobs.arm({ id: 'follow_up:cache:1', kind: 'follow_up', due_at: NOW + setup.nextDueIn, note: 'Ask about the offsite.', set_by: 'model' });
   const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', ANTHROPIC_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });

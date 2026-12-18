@@ -37,6 +37,13 @@ const admit = async (host: ChatTimelineHost, scope: RunEffectScope, chat: Timeli
   surfaceOwnerAdmission({ scope, lookup: ownerLookup(host, scope, chat, owner.subject, owner.doName), expectedPhysicalDoId: host.physicalDoId, surface: chat,
     subject: owner.subject, occurrenceKey: scope.runId, occurredAt, text });
 
+// The owner the directory binds to this chat now, admitted for one write on their own chain under `scope`.
+export const chatOwnerContext = async (host: ChatTimelineHost, chat: TimelineChat, scope: RunEffectScope, text: string): Promise<OwnerContextCapability> => {
+  const owner = bound(host, chat);
+  if (!owner) throw new ClosedRunError();
+  return createOwnerTurnContext(await admit(host, scope, chat, owner, Date.now(), text));
+};
+
 // The turn's context leaves its chain to the default, the owner's own.
 export const whatsappTimelineContext = (host: ChatTimelineHost, active: () => Readonly<{ scope: RunEffectScope; admittedAt: number }> | null,
   sources: Pick<OwnerContextSources, 'ownerProfile'> & Readonly<{ health(trace: string): Promise<HealthRead> }>,
