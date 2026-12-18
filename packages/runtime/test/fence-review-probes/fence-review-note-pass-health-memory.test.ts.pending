@@ -1,0 +1,24 @@
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { runNotePass } from '../../src/memory/owner-note';
+
+// F41: with the owner's health-processing consent off (healthMemoryOn false: "keep health out of memory"), the note pass must not
+// be told to keep their body and mind in profile, which every run reads. Today the pass prompt asks for it on every run whatever
+// the setting, and runNotePass takes no consent input.
+const input = { trace: 't', context: 'The owner said they slept four hours and feel wrecked.', rounds: [], end: null, outside: false };
+
+describe('fence review: the note pass respects health-processing consent', () => {
+  it('with health memory off, the pass is not asked to keep body or mind', async () => {
+    const systems: string[] = [];
+    await runNotePass(input, {
+      handler: { name: 'memory_files', description: 'Write a memory file.', schema: z.object({}), handle: async () => ({ ok: true, data: {}, source_taint: null }) } as never,
+      files: 'profile (revision 1): nothing yet',
+      ctx: {} as never,
+      step: (system: string) => { systems.push(system); return Promise.resolve({ kind: 'final', text: '' }) as never; },
+      log: () => undefined,
+      healthMemory: () => false,
+    } as never);
+    expect(systems.length).toBeGreaterThan(0);
+    expect(systems.join('\n')).not.toMatch(/body and mind|body, mind|their capacity, body/i);
+  });
+});
