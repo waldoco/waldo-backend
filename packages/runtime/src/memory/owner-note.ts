@@ -77,4 +77,5 @@ export const PEOPLE_PASS_NOTE = [
   'Who they write to and answer (their sent mail is the strongest sign: search_communication with in:sent), who they meet (query_calendar over the last weeks: attendees, recurring one-to-ones), their contacts and favourites (search_contacts), and what they told you in chat.',
   'Give each person you are sure of a ring with remember (inner, close or wider; a ring the owner set stays theirs), and keep the inner circle, with why, in profile.',
   'Then ask the owner once, in one message, to confirm or correct the list, saying it helps you know whose mail and meetings come first. If their mail or calendar is not connected yet, move this until it is.',
+  'A people map changes slowly, so end the run with a timer about a month out to look it over again: that look reads the same evidence since the last one, changes a ring only on what it finds, messages the owner only about a ring it would change and stays quiet otherwise, and itself ends with the next timer, sooner or later as the map is moving or still.',
 ].join(' ');
