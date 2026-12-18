@@ -22,10 +22,13 @@ export const personLinkSchema = z.strictObject({
   name: personText(PERSON_NAME_MAX).optional(),
   role: personRoleSchema,
   relation: personText(PERSON_RELATION_MAX).optional(),
+  // How close the person is, as Waldo reads it from the evidence (who the owner writes to, meets, corrects it about). It is
+  // Waldo's proposal: a ring the owner set stands over it, and the owner confirms or corrects it.
+  ring: personRingSchema.optional(),
 }).refine((link) => (link.ref === undefined) !== (link.name === undefined), 'a person link names an existing ref or a new name, not both');
 export type PersonLink = z.infer<typeof personLinkSchema>;
 export const personAddressesSchema = z.array(z.email().max(320)).min(1);
-// How close someone is stays the owner's to set (the app's person.ring); the model's link names who, not how close.
+// The owner's ring (the app's person.ring) always stands over one Waldo proposed.
 export type PersonWrite = PersonLink & Readonly<{ ring?: PersonRing; addresses?: readonly string[] }>;
 
 // A date that comes round each year (a birthday) is --MM-DD; one with a known year is YYYY-MM-DD. Both must be real days.

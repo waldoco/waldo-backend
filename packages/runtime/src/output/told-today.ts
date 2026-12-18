@@ -3,6 +3,11 @@ import { holdsIn } from '../memory/forget-guard';
 import { TOOL_PERMISSIONS, toldTodayArgsSchema, triggerTypeSchema, type ToldTodayArgs, type ToolHandler } from '@waldo/contracts';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import type { OwnerClock } from '../tools/live/get-context';
+import type { ConversationEntry } from '@waldo/contracts';
+import type { CompactionSettings } from '../conversation/compaction';
+import { surelyShown } from '../conversation/run-timeline';
+
+type ChainRead = Readonly<{ entries: readonly ConversationEntry[]; leafId: string | null }>;
 
 // The told-today record: everything Waldo said or did on any surface, and what the owner said back, in words. The outbox writes
 // a row when a send is actually delivered, the brain writes one for each action it took or chose not to take, and ingress writes
@@ -173,6 +178,29 @@ export const loopToldToday = (store: ToldTodayStore) => ({
   async today(zone: string, now: number): Promise<readonly LoopToldEntry[]> {
     return store.readDay(now, zone).map(entry => ({ at: entry.at, surface: entry.surface ?? 'none', kind: LOOP_KIND[entry.kind], words: loopWords(entry),
       ...(entry.kind === 'declined' ? { declined: true as const } : {}) }));
+  },
+});
+// The rows a message Waldo said may be on the owner's chain as: the app's own row, named by the app message id the send reports
+// (a chat's copy of an app message names that row too), or the row a chat's delivery wrote (delivered-on-chain.ts).
+const COPY = /^(?:whatsapp|imessage)-copy:/;
+const chainRowsOf = (entry: ToldRow): readonly string[] => {
+  if (entry.kind !== 'said') return [];
+  const record = entry.id.startsWith('outbox:') ? entry.id.slice('outbox:'.length) : null;
+  return [...entry.providerIds, ...(entry.id.startsWith('app:') ? [entry.id.slice('app:'.length)] : []),
+    ...(record === null ? [] : COPY.test(record) ? [record.replace(COPY, '')] : [`delivered:${record}`])];
+};
+// The loop's port, where the run reads the owner's chain as its history: a message Waldo said that the run is sure to read there
+// as a row (surelyShown) is left out here, once is enough. Everything else stays: one the window may have passed, one a summary
+// now carries, actions, choices not to act, the owner's replies and reactions. `chain` loads what the run loads; a read that
+// fails leaves Told today whole, and says so.
+export const loopToldTodayOnChain = (store: ToldTodayStore, chain: () => Promise<ChainRead | undefined>, settings: CompactionSettings, unread: () => void) => ({
+  async today(zone: string, now: number): Promise<readonly LoopToldEntry[]> {
+    const rows = store.readDay(now, zone);
+    let shown: ReadonlySet<string> = new Set();
+    if (rows.some(entry => chainRowsOf(entry).length)) {
+      try { const read = await chain(); if (read) shown = surelyShown(read.entries, read.leafId, settings); } catch { unread(); }
+    }
+    return loopToldToday({ ...store, readDay: () => rows.filter(entry => !chainRowsOf(entry).some(id => shown.has(id))) }).today(zone, now);
   },
 });
 const loopWords = (entry: ToldRow): string => entry.kind === 'declined' ? `chose not to: ${entry.text}${entry.reason ? ` because ${entry.reason}` : ''}`
