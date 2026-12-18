@@ -41,13 +41,15 @@ import { CONTEXT_BUDGET } from '../conversation/context-budget';
 import { JoinedConversationPath, type WindowedHistory } from '../conversation/joined-path';
 import { turnRounds, type OwnerToolRounds } from '../conversation/turn-rounds';
 import { COMPACTION, COMPACTION_INSTRUCTION, withoutHostLabel, chainCarriesOutside, compactedHistory, compactionDue, compactionId, compactionPlan, compactionRow, liveCompaction, seedBasePlan, ownerRowsSince, planWithout, supersededCompaction, type CompactedStats, type CompactionFlush, type SpanMemory } from '../conversation/compaction';
-import { credentialSpansOut, sanitise } from '../scribe/sanitiser';
+import { sanitise } from '../scribe/sanitiser';
 import { MODEL_UNREACHABLE_REPLY, ownerModelAccess, ownerModelGateway, ownerModels, ownerRoutePolicy, type OwnerModelAccess } from '../llm/owner-routes';
 import { OWNER_TURN_CALL_TIMEOUT_MS, toolRoundsFor, turnDeadlineFor, withCallDeadline } from '../llm/time-budget';
 import { modelCost, usageAnomalous, usageOf } from '../llm/pricing';
 import { InMemoryCircuitBreaker, ModelUnavailableError, modelDownReason, observedBreaker, RuntimeLLMProvider, TurnSanitiseMemo, type LLMGatewayAdapter, type RouteSpendState } from '../llm/provider';
 import { MEMORY_FILES_FLUSH, messagingSystemPrompt, ownerClockLine, unconnectedLine, VOICE_VERSION } from '../prompt/messaging-behavior';
 import { flushToMemoryFiles } from '../conversation/files-flush';
+import { runNotePass } from '../memory/owner-note';
+import { carryEach } from '../conversation/carry-each';
 import { assembleTurnPrompt, fenced, TURN_CONTEXT_HEADER, type TurnPrompt } from '../prompt/turn-prompt';
 import { inventoryText, type InventoryLine } from '../prompt/run-context';
 import { brainTools, offeredPlacement, TOOL_RECORDS, toolActivity } from '../tools/records';
@@ -122,22 +124,6 @@ export const newSessionCanaryTokens = (): string[] =>
 const EXTERNAL_DATA_INLINE_BYTES = 32_768;
 // How long an owner message waits for the day-now read (a calendar call) before it goes on without it.
 const NOW_FRAME_MS = 2_000;
-// Outside data joins the owner turn item by item, every item, with only credentials and canaries removed in place. The newest
-// items ride whole within inlineBytes; an older or longer one is stored for the turn and shown by its id, never left out. With
-// no store, every item rides whole.
-export const carryEach = (items: readonly string[], canaries: readonly string[], inlineBytes: number, store?: ToolOutputStore): string[] => {
-  const shown: string[] = [];
-  let room = inlineBytes;
-  for (const item of [...items].reverse()) {
-    if (!item) continue;
-    const cleared = credentialSpansOut(item, canaries), bytes = utf8Bytes(cleared) + 1;
-    if (store === undefined || bytes <= room) { shown.unshift(cleared); room -= bytes; continue; }
-    const stored = store.put(cleared);
-    shown.unshift(`[${stored.original_chars} characters stored as ${stored.id}; read_tool_output reads it]`);
-  }
-  return shown;
-};
-
 // Staging responder: the fixture invocation stands in for real per-user admission,
 // which the production tenancy work replaces.
 export type OwnerSkillHost = Readonly<{ browserAttachments?(scope?: RunEffectScope): readonly LLMAttachment[]; prepare(turn: OwnerTurnEnvelope, contextOwnerId: string, scope: RunEffectScope): Promise<OwnerSkillCapability | undefined> }>;
@@ -1249,6 +1235,9 @@ export const createOwnerResponder = (
       }
       traceId = trace; await compactIfDue(typeof chain === 'string' ? chain : chain.conversationRef);
     },
+    notePass: (input, scope) => runNotePass(input, { handler: privateOwner?.memoryFilesTool, files: privateOwner?.memoryFiles?.(roleModel) ?? '', log,
+      ctx: { ...safety, turnId: input.trace, runScope: scope, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
+      step: (system, messages, tools, turns) => complete(input.trace, 'memory_note', system, messages, undefined, undefined, tools, turns, roleModel, scope) }),
     async respond(turn, time) {
       const memoryWrites = turn.memoryWrites !== false;
       if (turn.runScope && privateRunScope !== turn.runScope) {

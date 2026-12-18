@@ -7,7 +7,7 @@ import { toolOutputLedger } from '../src/conversation/tool-output-ledger';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
 import { holdTopic } from './helpers/pending-topic';
-import { carryEach } from '../src/channels/owner-turn';
+import { carryEach } from '../src/conversation/carry-each';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { CREDENTIAL_MARKER } from '../src/scribe/sanitiser';
 import { pinOutsideBaselines } from './helpers/baseline-clock';
