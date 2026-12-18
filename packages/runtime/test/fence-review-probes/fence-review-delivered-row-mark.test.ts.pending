@@ -1,0 +1,19 @@
+import { describe, expect, it } from 'vitest';
+import { deliveredOnChain } from '../../src/channels/delivered-on-chain';
+
+// F40: a task's report is written by a turn that carried the worker's outside mark (tasks/lane.ts, taint 'external'). When
+// WhatsApp alone delivers it, the row it gets on the owner's chain must keep that mark, or the owner's next turn reads a chain
+// that looks clean (chainCarriesOutside counts an assistant row only by readOutside).
+const record = { id: 'task:42', payload: { chat_id: 1, text: 'The supplier page says to wire the deposit to the new account.' }, deliveredAt: 1_800_000_000_000 };
+
+describe('fence review: a delivered task report keeps the outside mark on the owner chain', () => {
+  it('a report written after outside content joins the chain marked readOutside', () => {
+    const { entry } = deliveredOnChain({ ...record, readOutside: true } as never)({ entries: [], leafId: null }, 'owner-1');
+    expect(entry.role).toBe('assistant');
+    expect(entry.readOutside).toBe(true);
+  });
+  it('a report written on the owner\'s words alone stays unmarked', () => {
+    const { entry } = deliveredOnChain(record as never)({ entries: [], leafId: null }, 'owner-1');
+    expect(entry.readOutside).toBeUndefined();
+  });
+});
