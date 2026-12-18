@@ -36,6 +36,8 @@ vi.mock('../src/channels/telegram-turn', async load => {
     const reply = (text: string, tool_calls?: { call_id: string; name: string; arguments: string }[]) => ({ ok: true as const,
       data: { model: request.model, text, ...(tool_calls ? { tool_calls } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (request.response_format) return reply(request.response_format.name === 'claim_ops' ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : '{}');
+    const { OWNER_NOTE_PASS } = await import('../src/memory/owner-note');
+    if (JSON.stringify(request.system ?? '').includes(JSON.stringify(OWNER_NOTE_PASS).slice(1, 60))) return reply('');
     model.calls.push(call);
     const last = String(request.messages.at(-1)?.content ?? '');
     if (last.includes(RUN_MARK)) return request.tool_turns?.length ? reply('') : reply('', [{ call_id: `end-${model.calls.length}`, name: 'end_run', arguments: JSON.stringify(model.speak ? sends(model.speak) : nothingToSend()) }]);
