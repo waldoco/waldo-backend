@@ -141,6 +141,8 @@ const passes = async (owner: Owner, state: DurableObjectState, done: () => boole
 };
 const canonicalRows = (state: DurableObjectState) => [...state.storage.kv.list<{ id: string; role?: string; surface: string; modelPayload: string; modelProjection?: { mode: string } }>({ prefix: 'canonical-owner-v1:' })]
   .map(([, row]) => row).filter(row => row && typeof row === 'object' && 'surface' in row && 'modelPayload' in row);
+// The run's Told today section, from its own message.
+const toldIn = (call: LLMGatewayRequest) => { const moment = String(call.request.messages.at(-1)?.content ?? ''); return moment.slice(moment.indexOf('Told today'), moment.indexOf('New since the last run')); };
 const runCalls = () => model.calls.filter(call => String(call.request.messages.at(-1)?.content ?? '').includes(RUN_MARK));
 const chatCalls = () => model.calls.filter(call => !String(call.request.messages.at(-1)?.content ?? '').includes(RUN_MARK));
 
@@ -186,6 +188,9 @@ describe('the runs Waldo starts read the owner\'s one timeline', { timeout: 60_0
       // The earlier run's instructions are its own: only this run's message carries a run's instructions.
       expect(history).not.toContain(RUN_MARK);
       expect(String(run.request.messages.at(-1)?.content)).toContain('rain from noon');
+      // What the run reads as a row, its Told today leaves out: the app's message and WhatsApp's copy of it are one row.
+      expect(toldIn(runCalls()[0]!)).not.toContain(DELIVERED);
+      expect(toldIn(run)).not.toContain(DELIVERED);
 
       // On the wire the run's history is the chat turn's: every message block the chat turn sent before its own message.
       const [chatBody, runBody] = await Promise.all([wireBody(chat), wireBody(run)]);
@@ -276,6 +281,7 @@ describe('the runs Waldo starts read the owner\'s one timeline', { timeout: 60_0
         const history = runCalls().at(-1)!.request.messages.slice(0, -1).map(message => message.content).join('\n');
         for (const seen of [FIRST, ANSWER(FIRST), DELIVERED]) expect(history).toContain(seen);
         expect(history).not.toContain(RUN_MARK);
+        expect(toldIn(runCalls().at(-1)!)).not.toContain(DELIVERED);
         // The owner's next WhatsApp turn reads it too.
         await saysOnWhatsApp(owner, SECOND);
         expect(chatCalls().at(-1)!.request.messages.map(message => message.content).join('\n')).toContain(DELIVERED);

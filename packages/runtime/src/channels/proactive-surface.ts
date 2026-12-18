@@ -212,6 +212,7 @@ export const linkingAppRows = (route: OutboxRoute, link: AppRowLinks): OutboxRou
       if (record.update) link.update(record.update.recordId, appRow);
       if (record.revision) link.revision?.(record.revision, appRow, record.id);
       link.row?.(appRow, record.trace);
+      if (typeof ack === 'object') return { ...ack, appRowId: appRow };
     }
     return ack;
   },

@@ -91,7 +91,7 @@ export const turnLinkedEntries = (entries: readonly ConversationEntry[], left: R
 };
 
 // A thread's history is its own chain under the owner's prefix (thread:<thread id>:); main's is the prefix itself.
-export function canonicalOwnerConversationStore(storage: CanonicalHistoryStorage, context: Pick<OwnerContextCapability, 'invocation' | 'assertCurrent'> & Partial<Pick<OwnerContextCapability, 'conversationRef'>>, onSkipped?: (skipped: CanonicalSkipped) => void, thread?: string, compaction: CompactionSettings = COMPACTION): ConversationStore & Readonly<{ readForDisplay(enough?: (newestFirst: readonly ConversationEntry[]) => boolean): Promise<CanonicalHistoryRead> }> {
+export function canonicalOwnerConversationStore(storage: CanonicalHistoryStorage, context: Pick<OwnerContextCapability, 'invocation' | 'assertCurrent'> & Partial<Pick<OwnerContextCapability, 'conversationRef'>>, onSkipped?: (skipped: CanonicalSkipped) => void, thread?: string, compaction: CompactionSettings = COMPACTION): ConversationStore & Readonly<{ readForDisplay(enough?: (newestFirst: readonly ConversationEntry[]) => boolean): Promise<CanonicalHistoryRead>; holds(ids: readonly string[]): Promise<ReadonlySet<string>> }> {
   const principal = context.invocation.verified_authority.principal_ref;
   const tenant = context.invocation.verified_authority.tenant_ref;
   const prefix = `canonical-owner-v1:${principal}:${tenant}:${thread ? `thread:${thread}:` : ''}`;
@@ -227,7 +227,7 @@ export function canonicalOwnerConversationStore(storage: CanonicalHistoryStorage
     return Math.max(count, Number(slot) + 1);
   };
   const lastSlot = { prefix: `${prefix}conv:`, reverse: true, limit: 1 } as const;
-  const store: ConversationStore & Readonly<{ readForDisplay(enough?: (newestFirst: readonly ConversationEntry[]) => boolean): Promise<CanonicalHistoryRead> }> = {
+  const store: ConversationStore & Readonly<{ readForDisplay(enough?: (newestFirst: readonly ConversationEntry[]) => boolean): Promise<CanonicalHistoryRead>; holds(ids: readonly string[]): Promise<ReadonlySet<string>> }> = {
     compaction,
     async load() {
       const { entries, leafId, skipped } = await read(true, context.conversationRef);
@@ -345,6 +345,21 @@ export function canonicalOwnerConversationStore(storage: CanonicalHistoryStorage
       else await storage.put(key, at);
     },
     windowStart: async (chainRef) => (await storage.get<WindowStart>(`${prefix}window-start:${chainRef}`)) ?? null,
+    // Of these row ids, the ones a read of their chat shows as rows: written here, and newer than the row its live summary
+    // covers, which only the summary carries from then on.
+    async holds(ids) {
+      const rows: ConversationEntry[] = [];
+      for (let at = 0; at < ids.length; at += GET_KEYS) for (const [, receipt] of await storage.get<Witness>(ids.slice(at, at + GET_KEYS).map(witnessKey))) rows.push(receipt.entry);
+      const chats = [...new Set(rows.map(row => row.chatId))], summaries = chats.length ? await storage.get<string>(chats.map(summaryKey)) : new Map<string, string>();
+      const marks = summaries.size ? await storage.get<Witness>([...new Set(summaries.values())].map(witnessKey)) : new Map<string, Witness>();
+      const coveredAt = new Map<string, number>();
+      for (const chat of chats) {
+        const id = summaries.get(summaryKey(chat)), summary = id === undefined ? undefined : marks.get(witnessKey(id))?.entry;
+        const covered = summary?.role === 'compaction' && summary.modelProjection.mode !== 'omit' && summary.covers ? (await storage.get<Witness>(witnessKey(summary.covers.to_id)))?.entry : undefined;
+        if (covered) coveredAt.set(chat, covered.createdAt ?? 0);
+      }
+      return new Set(rows.filter(row => (row.createdAt ?? 0) > (coveredAt.get(row.chatId) ?? -Infinity)).map(row => row.id));
+    },
     async noteWindowStart(chainRef, start, scope) {
       const key = `${prefix}window-start:${chainRef}`;
       if (scope) { if (!storage.kv) throw new Error('fenced canonical history unavailable'); scope.commit(() => storage.kv!.put(key, start)); }

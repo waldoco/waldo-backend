@@ -359,7 +359,7 @@ import { ownerOutput } from '../output/owner-output';
 import { phoneSyncAnswerFacts, phoneSyncPort } from '../output/live-sync';
 import { breakerDeferral } from '../delivery-gate/fences';
 import { breakerOrPause, ownerPause } from '../output/pause';
-import { loopToldToday, toldTodayTool, toldToday } from '../output/told-today';
+import { loopToldToday, loopToldTodayOnChain, toldTodayTool, toldToday } from '../output/told-today';
 import { loopRecord, type ToldTodayPort } from '../tasks/loop-ports';
 
 const WEBHOOK_UPDATES = ['message', 'callback_query'];
@@ -6122,7 +6122,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     // The loop book's due runs, each one plain run of the brain over the same context (tasks/one-loop.ts). The inbox is
     // lane A's store; until output (ToldTodayPort) lands, a stand-in reads today's send outcomes.
-    const standInTold: ToldTodayPort = loopToldToday(toldToday(storage.sql));
+    // A run on the owner's chain reads what Waldo said there as rows; Told today leaves those out (told-today.ts).
+    const standInTold: ToldTodayPort = runsOnChain ? loopToldTodayOnChain(toldToday(storage.sql), ids => this.asOwnerJob('heartbeat', `told:${Date.now()}`, async () => { const admission = await this.admitOwnerJob().catch(() => undefined); return admission ? canonicalOwnerConversationStore(this.ctx.storage, createOwnerTurnContext(admission)).holds(ids) : new Set<string>(); })) : loopToldToday(toldToday(storage.sql));
     const loopLease = runLease(storage.sql, Date.now);
     const loopDeps: OneLoopDeps = {
       jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: factView.loopInbox(), told: standInTold, life: claimsLifeView(memory),
