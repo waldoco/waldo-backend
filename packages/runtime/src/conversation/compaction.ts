@@ -33,16 +33,22 @@ export type CompactionSettings = typeof COMPACTION;
 const SURFACE_NAMES: Readonly<Record<string, string>> = { whatsapp: 'WhatsApp', telegram: 'Telegram', imessage: 'iMessage' };
 // The label depends only on the row, never on the surface of the turn reading it or the clock, so the history's bytes, and the
 // provider's cache of them, are the same whichever surface the owner writes on next. It is for the model's view only and is
-// never stored. Without a stamp only the owner's rows name their chat; with one, every row says when it was written and, off
-// the app, where, Waldo's own included, so a run can tell what it said on WhatsApp last week from what it said today.
+// never stored. Only the owner's rows carry it, saying when (with a stamp) and on which chat: on Waldo's own replies the model
+// learns to write it, and the owner then reads the bracket. A reply that already carries one loses it in the view.
 const labelled = (settings: CompactionSettings) => (entry: ConversationEntry): ConversationEntry => {
-  const when = settings.stamp && entry.role !== 'compaction' && entry.createdAt ? settings.stamp(entry.createdAt) : undefined;
-  const name = settings.surfaceLabels && (entry.role === 'user' || when !== undefined) ? SURFACE_NAMES[entry.surface] : undefined;
+  if (entry.role === 'assistant') return withoutStamp(entry);
+  const when = settings.stamp && entry.role === 'user' && entry.createdAt ? settings.stamp(entry.createdAt) : undefined;
+  const name = settings.surfaceLabels && entry.role === 'user' ? SURFACE_NAMES[entry.surface] : undefined;
   if (!name && !when) return entry;
   const label = `[${[when, name ? `on ${name}` : undefined].filter(Boolean).join(', ')}] `;
   return entry.modelProjection.mode === 'replace' ? { ...entry, modelProjection: { mode: 'replace', payload: label + entry.modelProjection.payload } }
     : { ...entry, modelPayload: label + entry.modelPayload };
 };
+// The stamp's own shape (stamps.ts), as a reply that copied it begins.
+const STAMP_LEAD = /^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2} [+-]\d{2}:\d{2}(?:, on [A-Za-z]+)?\] /;
+const withoutStamp = (entry: ConversationEntry): ConversationEntry => entry.modelProjection.mode === 'replace'
+  ? STAMP_LEAD.test(entry.modelProjection.payload) ? { ...entry, modelProjection: { mode: 'replace', payload: entry.modelProjection.payload.replace(STAMP_LEAD, '') } } : entry
+  : STAMP_LEAD.test(entry.modelPayload) ? { ...entry, modelPayload: entry.modelPayload.replace(STAMP_LEAD, '') } : entry;
 // A row's text as it was written, without the bracket labelled() put before it in the model's view. A row that was written
 // starting with a bracket of its own keeps it when the view carries no label: callers check both forms.
 export const withoutHostLabel = (text: string): string => text.replace(/^\[[^\]\n]{1,80}\] /, '');
