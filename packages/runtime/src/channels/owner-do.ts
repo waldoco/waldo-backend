@@ -97,7 +97,7 @@ import { secondMessageEnabled, secondMessages, type OwnerChat } from './second-m
 import { asyncToolsEnabled } from './async-tools';
 import { jobOutcomeRowsEnabled } from '../conversation/job-outcome';
 import { oneTimelineEnabled, timelineSeed } from '../conversation/one-timeline';
-import { compactChatTimeline, whatsappTimelineContext, type ChatTimelineHost, type TimelineChat } from './whatsapp-timeline';
+import { chatOwnerContext, compactChatTimeline, whatsappTimelineContext, type ChatTimelineHost, type TimelineChat } from './whatsapp-timeline';
 import { TelegramOwnerInbox, OWNER_INBOX_KEY, TELEGRAM_TURN_DEADLINE_MS, needsRecoveryNotice, ownerInboxDue, type InboxRecord } from './telegram-owner-inbox';
 import { sameSecret, TELEGRAM_WEBHOOK_PATH, type TelegramWebhookEnv } from './telegram-webhook';
 import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, COMPACTION_DUE_KEY, GRANT_SETTLE_DUE_KEY, SEND_HOLD_DUE_KEY, armCompactionWake, armGrantSettleWake, armSendHoldWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
@@ -266,7 +266,8 @@ import { appThreadsRequest, askThreadTitle, nameThread, recallReach, redactThrea
 import { stableJson } from '../context-composer/canonical';
 import { APP_CONNECT_GUIDANCE, IMESSAGE_CONNECT_GUIDANCE, WHATSAPP_CONNECT_GUIDANCE, appApprovalLink, appCaller, type ScheduledAppDelivery } from './surfaces/app';
 import { healthMemoryOn, memoryFlushHooks, setHealthMemory } from './health-memory';
-import { chooseProactiveSurface, linkingAppRows, proactiveBothDefault, proactiveOnOwnerChain, proactiveSurface, unaskedRecord, proactiveSurfaceReceipt, expiredCode, boundForWhatsApp, recordSurface, supersededBy, copyOf, copySupersedes, type ChatLinks, proactiveTargets, rememberWhatsAppSubject, answersOwnerIn, ANSWERS_WHERE_ASKED, waldoFirstWaitingFor, wantedTargets, whatsappSubjects, withCopy, IMESSAGE_COPY_PREFIX, WHATSAPP_COPY_PREFIX, type ProactiveTarget } from './proactive-surface';
+import { chainLeaf, deliveredByChat, writeDelivered, type DeliveryChain } from './delivered-on-chain';
+import { chooseProactiveSurface, linkingAppRows, proactiveBothDefault, proactiveSurface, unaskedRecord, proactiveSurfaceReceipt, expiredCode, boundForWhatsApp, recordSurface, supersededBy, copyOf, copySupersedes, type ChatLinks, proactiveTargets, rememberWhatsAppSubject, answersOwnerIn, ANSWERS_WHERE_ASKED, waldoFirstWaitingFor, wantedTargets, whatsappSubjects, withCopy, IMESSAGE_COPY_PREFIX, WHATSAPP_COPY_PREFIX, type ProactiveTarget } from './proactive-surface';
 import { appApprovalsRequest } from './app-approvals';
 import { WHATSAPP_LINK_CONFIRM_ACTION, whatsappLinkConfirmAction, whatsappLinkConfirmPage } from './whatsapp-link-console';
 import { WHATSAPP_LINK_PATH, whatsappLinkDirectory } from '../identity/whatsapp-link';
@@ -358,7 +359,7 @@ import { ownerOutput } from '../output/owner-output';
 import { phoneSyncAnswerFacts, phoneSyncPort } from '../output/live-sync';
 import { breakerDeferral } from '../delivery-gate/fences';
 import { breakerOrPause, ownerPause } from '../output/pause';
-import { loopToldToday, toldTodayTool, toldToday } from '../output/told-today';
+import { loopToldToday, loopToldTodayOnChain, toldTodayTool, toldToday } from '../output/told-today';
 import { loopRecord, type ToldTodayPort } from '../tasks/loop-ports';
 
 const WEBHOOK_UPDATES = ['message', 'callback_query'];
@@ -508,9 +509,6 @@ export const consoleEntry = (entry: TurnLogEntry, phases: Map<string, Record<str
   return entry.ok ? null : entry;
 };
 const LOOKUP_TRACE = 'owner-lookup';
-// The last message row of one chain. Every chain of an owner shares one history store, so the store's own leaf can sit in another chain.
-const chainLeaf = (entries: readonly ConversationEntry[], chatId: string): string | null =>
-  [...entries].reverse().find(entry => entry.chatId === chatId && entry.role !== 'compaction')?.id ?? null;
 const ALARM_FAILURES = 'owner_alarm_failures_v1';
 const ALARM_PASS_OPEN = 'owner_alarm_pass_open_v1';
 const IMESSAGE_UNRESOLVED = 'imessage_unresolved_v1';
@@ -1128,7 +1126,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (text === '/stop') await this.stopOwnerWork();
       // On the timeline a message that runs as the owner's Telegram turn shares the chain a compaction in flight is
       // summarising: it ends that one. A button tap or a command does not write the chain.
-      if (admitted === 'admitted' && !telegramDirect(raw) && ((oneTimelineEnabled(this.env) && this.chatsOnTimeline()) || this.compacting('telegram'))) this.compactionAbort?.abort();
+      if (admitted === 'admitted' && !telegramDirect(raw) && (oneTimelineEnabled(this.env) || this.compacting('telegram'))) this.compactionAbort?.abort();
       const origin = request.headers.get('x-waldo-origin'); if (origin) this.ctx.storage.kv.put('origin', origin);
       const timezone = request.headers.get('x-waldo-timezone'); if (timezone) this.ctx.storage.kv.put('timezone', timezone);
       if (admitted === 'admitted' && control && this.activeInbox?.runId === control.targetRun) {
@@ -1562,12 +1560,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       skills: (owner, turnId, assertCurrent) => createJobSkillCapability(sql, { owner, custodyKey: seededSkillCustody(sql) ?? owner, turnId, trigger: 'user_message', ownerText: '', assertCurrent, catalog: curatedCatalog(this.env.CALENDAR_COVERAGE === '1' || this.env.FREE_WINDOW_OFFERS === '1') }) };
   }
 
-  // A chat turn (WhatsApp, Telegram) runs on the owner's own chain only while the owner's proactive work lands in their app
-  // transcript, which is that chain. Work that goes to a chat first runs there and writes that chat's chain, which a turn on
-  // the owner's chain would no longer read; those turns stay on their chat's chain.
-  private chatsOnTimeline(): boolean {
-    return this.appBound() && proactiveOnOwnerChain(this.ctx.storage.kv, proactiveBothDefault(this.env));
-  }
   // The app binding written at the owner's first app message: the local sign that the app is one of their surfaces.
   private pushDirectory(): { call: NonNullable<ReturnType<typeof signedRpc>>; doName: string } {
     const call = signedRpc(this.env), doName = this.ctx.storage.kv.get<string>('do_name');
@@ -2636,7 +2628,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (!compactionSettings(this.env).enabled) return; if (!inline) { await this.askCompaction({ chat }); return; }
     const abort = new AbortController();
     this.compactionAbort = abort;
-    const joined = oneTimelineEnabled(this.env) && consoleAuth(this.env) !== null && this.chatsOnTimeline(); this.compactingChat = joined ? undefined : chat;
+    const joined = oneTimelineEnabled(this.env) && consoleAuth(this.env) !== null; this.compactingChat = joined ? undefined : chat;
     try { return await compactChatTimeline(this.chatTimelineHost(), chat, this.setup(chat), abort, alarmEnd, joined); }
     finally { if (this.compactionAbort === abort) { this.compactionAbort = undefined; this.compactingChat = undefined; } }
   }
@@ -2942,7 +2934,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (changed) return new Response('unavailable', { status: 503 });
     // A WhatsApp turn that shares the chain a compaction in flight is summarising (the owner's on the timeline, else the chat's
     // own) ends that compaction, which writes nothing, as an app message does.
-    if (claimed.some(whatsappTurnMessage) && ((oneTimelineEnabled(this.env) && this.chatsOnTimeline()) || this.compacting('whatsapp'))) this.compactionAbort?.abort();
+    if (claimed.some(whatsappTurnMessage) && (oneTimelineEnabled(this.env) || this.compacting('whatsapp'))) this.compactionAbort?.abort();
     if (stopped) await this.whatsappStopped(stopped);
     // Settling boots the runtime, so it waits until after the ack, in the serial queue ahead of this message's turn.
     if (rebound) { this.runtimes = {}; if (retired.length) this.ctx.waitUntil(this.serial(() => this.settleRetiredWhatsApp(retired, 'whatsapp'))); }
@@ -5531,16 +5523,19 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     } };
     // The chains each chat surface keeps for itself, as they were before the one timeline.
     const legacyStore: ConversationStore = { ...indexedConversationStore(kv, episodes, () => Date.now()), recalls: (entryId: string) => recallReach(identity, identity.get<string>('owner_principal_ref'), null)(entryId) };
-    const seed = timelineSeed(this.ctx.storage.kv, () => this.chatsOnTimeline()
-      ? (['whatsapp', 'telegram'] as const).flatMap(chat => { const subject = identity.get<string>(`${chat}_subject`); return subject ? [surfaceChatRef(chat, subject)] : []; }) : [],
+    const seed = timelineSeed(this.ctx.storage.kv, () =>
+      (['whatsapp', 'telegram'] as const).flatMap(chat => { const subject = identity.get<string>(`${chat}_subject`); return subject ? [surfaceChatRef(chat, subject)] : []; }),
       compactionSettings(this.env).summaryInputTokens / 2);
     // The owner's chain as the app's turns read and write it; on the one timeline, WhatsApp and Telegram turns do too.
     const ownerHistory = (context: OwnerContextCapability): ConversationStore => ({
       ...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage, context, this.logSkippedLoad, threadOfChain(context.conversationRef) ?? undefined,
         { ...compactionSettings(this.env, this.ctx.storage.kv), surfaceLabels: oneTimelineEnabled(this.env) }), episodes, () => Date.now()),
       recalls: recallReach(this.ctx.storage.kv, context.invocation.verified_authority.principal_ref, threadOfChain(context.conversationRef)) });
-    // A chat turn joins the owner's chain while the switch is on and the owner's proactive work lands there.
-    const onTimeline = () => oneTimelineEnabled(this.env) && this.chatsOnTimeline();
+    const iMessageHistory = (context: OwnerContextCapability): ConversationStore => ({...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage,context,undefined,undefined,compactionSettings(this.env,this.ctx.storage.kv)),episodes,()=>Date.now()),recalls:recallReach(this.ctx.storage.kv,context.invocation.verified_authority.principal_ref,null)});
+    // With the switch on, every chat turn joins the owner's chain, whichever surface takes Waldo's own work: the runs Waldo starts
+    // read that chain and write none of it, and what a chat delivers joins it (delivered-on-chain.ts). Runs for an owner whose only
+    // surface is iMessage read that chat's own chain, where its turns are.
+    const onTimeline = () => oneTimelineEnabled(this.env), runsOnChain = onTimeline() && consoleAuth(this.env) !== null;
     // The owner principal inside every turn. A Telegram turn is admitted through the same surface admission as an app
     // turn, so its tools, cache key and composed context belong to the directory owner, never to the chat id. Without a
     // directory (local development) the fixture admission stands; a turn without text (media only) keeps the legacy path.
@@ -5567,7 +5562,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       history: (context: OwnerContextCapability) => context.conversationRef === ownerChainRef('app', context.invocation.verified_authority.principal_ref) ? ownerHistory(context) : legacyStore } : {}) } : undefined;
     // The chat surfaces whose owner turns can run on the owner's own chain, each with its own context host.
     const timelineHosts: Partial<Record<ChannelKind, () => OwnerContextIntegration>> = {
-      whatsapp: () => whatsappTimelineContext(this.chatTimelineHost(), () => this.activeWhatsApp, { health: trace => healthContext.latest(trace), ownerProfile: google.nameLine }, ownerHistory, seed, () => this.chatsOnTimeline()),
+      whatsapp: () => whatsappTimelineContext(this.chatTimelineHost(), () => this.activeWhatsApp, { health: trace => healthContext.latest(trace), ownerProfile: google.nameLine }, ownerHistory, seed, () => true),
     };
     const timelineContext = oneTimelineEnabled(this.env) && consoleAuth(this.env) !== null ? timelineHosts[channel]?.() : undefined;
     // The forget barrier's rule: items cuts only the forgotten words and items; reads is the earlier whole-read hold.
@@ -5708,7 +5703,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const context=await this.appContext(record.owner,record.sessionHash,appTurnText(record),record.id,record.admittedAt,scope,{health:()=>health??=healthContext.latest(turn.traceId),ownerProfile:google.nameLine,...(threadOfChain(record.conversationRef)?{conversationRef:record.conversationRef}:{})});
         if(context.conversationRef!==record.conversationRef)throw new ClosedRunError();
         return context;
-      }},...(oneTimelineEnabled(this.env)?{timelineSeed:seed}:{}),
+      }},...(oneTimelineEnabled(this.env)?{timelineSeed:seed,runTimeline:ownerHistory}:{}),
       history:context=>({...ownerHistory(context),
         noteUnfinished:(line,scope)=>this.appInbox.noteLanded(scope.runId,scope.attempt,line),
         }),jobHost:this.jobHostFor(admission=>ownerChainRef('app',admission.invocation.verified_authority.principal_ref)),
@@ -5717,9 +5712,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const record=this.activeIMessage;
         if(!record||record.id!==scope.runId||record.attempt!==scope.attempt||turn.text!==iMessageTurnText(record))throw new ClosedRunError();
         let health:ReturnType<typeof healthContext.latest>|undefined; return iMessageOwnerContext(this.imessageHost,record,scope,{health:()=>health??=healthContext.latest(turn.traceId),ownerProfile:google.nameLine});
-      }},history:context=>({...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage,context,undefined,undefined,compactionSettings(this.env,this.ctx.storage.kv)),episodes,()=>Date.now()),recalls:recallReach(this.ctx.storage.kv,context.invocation.verified_authority.principal_ref,null)}),
-      // Scheduled jobs for an owner whose only surface is iMessage run as the owner the pass admitted.
-      jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,pendingFacts,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,pendingFacts,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
+      }},history:iMessageHistory,...(runsOnChain?{runTimeline:iMessageHistory}:{}),
+      // Scheduled jobs for an owner whose only surface is iMessage run as the owner the pass admitted, on that chat's chain.
+      jobHost:this.jobHostFor((_admission,surfaceChain)=>runsOnChain?new IMessageOwnerInbox(this.ctx.storage).latest()?.conversationRef??surfaceChain:surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,pendingFacts,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),...(runsOnChain?{runTimeline:ownerHistory}:{}),jobHost:this.jobHostFor((admission,surfaceChain)=>runsOnChain?ownerChainRef('app',admission.invocation.verified_authority.principal_ref):surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,pendingFacts,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
     );
     const migrateCoreFiles = async (trace: string) => {
       const input = pendingCoreFiles(storage.sql, memory);
@@ -6126,8 +6121,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await finalOutbox.enqueueFenced(look, work => storage.transactionSync(() => { work(); commit(); }), supersededBy(look));
     };
     // The loop book's due runs, each one plain run of the brain over the same context (tasks/one-loop.ts). The inbox is
-    // lane A's store; until output (ToldTodayPort) lands, a stand-in reads today's send outcomes.
-    const standInTold: ToldTodayPort = loopToldToday(toldToday(storage.sql));
+    // lane A's store; a stand-in reads today's send outcomes, leaving out those a run on the owner's chain is sure to read there.
+    const standInTold: ToldTodayPort = runsOnChain ? loopToldTodayOnChain(toldToday(storage.sql), () => this.asOwnerJob('heartbeat', `told:${Date.now()}`, async () => { const admission = await this.admitOwnerJob(), latest = new IMessageOwnerInbox(storage).latest(), alone = !this.appBound() && !this.whatsappBound() && !!latest;
+      return admission && (alone ? iMessageHistory : ownerHistory)(createOwnerTurnContext(admission, { conversationRef: alone ? latest.conversationRef : ownerChainRef('app', admission.invocation.verified_authority.principal_ref) })).load(); }), compactionSettings(this.env, storage.kv), () => log({ trace: 'told_today', hop: 'told_on_chain', ms: 0, ok: false, code: 'unread' })) : loopToldToday(toldToday(storage.sql));
     const loopLease = runLease(storage.sql, Date.now);
     const loopDeps: OneLoopDeps = {
       jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: factView.loopInbox(), told: standInTold, life: claimsLifeView(memory),
@@ -6229,6 +6225,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       noteUndelivered(this.ctx.storage.kv, record, surface, clock.timezone, Date.now());
       recordSendEnded(this.ctx.storage.kv, record, surface, Date.now());
       this.output().settled(record, surface);
+      // What a chat delivered joins the chain its owner's turns and runs read; an outage leaves it off, logged (settling again would repeat the rest).
+      const latest = new IMessageOwnerInbox(this.ctx.storage).latest(), chain: DeliveryChain | undefined = !runsOnChain || !deliveredByChat(record) ? undefined : this.whatsappBound() ? { surface: 'whatsapp', history: ownerHistory, commit: work => this.ctx.storage.transactionSync(work), admit: scope => chatOwnerContext(this.chatTimelineHost(), 'whatsapp', scope, 'Record a message the owner received.') }
+        : latest ? { surface: 'imessage', history: iMessageHistory, commit: work => this.ctx.storage.transactionSync(work), admit: scope => iMessageOwnerContext(this.imessageHost, { ...latest, text: 'Record a message the owner received.' }, scope) } : undefined;
+      if (chain) await writeDelivered(record, chain).catch(() => log({ trace: record.trace, hop: 'delivered_on_chain', ms: 0, ok: false, code: 'unwritten' }));
       if (record.reason === 'expired' || record.reason === 'superseded') {
         const now = Date.now(), kv = this.ctx.storage.kv, settings = loops.proactivity(), whatsapp = kv.get<string>('whatsapp_subject');
         const toWhatsApp = boundForWhatsApp(record, whatsapp);

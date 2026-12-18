@@ -58,6 +58,8 @@ export type FinalRecord = {
   // A surface whose receipt names its message by a string id (WhatsApp's wamid) records each part's id here, by part
   // index (null for a part that was held instead of sent), instead of messageId.
   providerMessageIds?: (string | null)[];
+  // The app message the record became, where it reached the app.
+  appRowId?: string;
   // For such a surface, which parts it has reported reaching the recipient, by part index, and the time by which a record
   // with no report at all ends unconfirmed.
   arrived?: boolean[];
@@ -113,7 +115,8 @@ const endUnsent = (row: FinalRecord, reason: string): void => { row.status = too
 // whether it reached the recipient (or refused it); the record waits for that report until arrivalBy. 'held' is a surface
 // that kept the text for later instead of sending it. 'refused' is a surface that sent nothing and leaves the record in the
 // outbox's custody, to go again when the surface allows it.
-export type DeliveryReceipt = Readonly<{ messageId?: number; providerMessageId?: string; arrivalBy?: number }>;
+// appRowId: the app message a send that reached the app became.
+export type DeliveryReceipt = Readonly<{ messageId?: number; providerMessageId?: string; arrivalBy?: number; appRowId?: string }>;
 export type DeliveryAck = DeliveryReceipt | 'held' | 'refused' | null;
 // A surface's later report on one message id: it reached the recipient, it was refused for now (the record goes back to
 // pending and that part is sent again), or it failed for good.
@@ -371,6 +374,7 @@ export class TelegramFinalOutbox {
       if (receipt === 'held') { held = true; row.reason = 'surface_held'; }
       else {
         if (receipt.messageId !== undefined) row.messageId = receipt.messageId;
+        if (receipt.appRowId !== undefined) row.appRowId = receipt.appRowId;
         if (receipt.providerMessageId !== undefined) {
           const ids = [...(row.providerMessageIds ?? [])];
           while (ids.length < index) ids.push(null);

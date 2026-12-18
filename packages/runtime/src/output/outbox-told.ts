@@ -27,7 +27,7 @@ export const toldFromSettled = (record: FinalRecord, surface: ToldSurface | null
   if (!text.trim()) return null;
   const ids = record.providerMessageIds ?? [];
   const providerIds = [...(whole ? ids : reached.map(index => ids[index])).filter((id): id is string => typeof id === 'string'),
-    ...(whole && record.messageId !== undefined ? [String(record.messageId)] : [])];
+    ...(whole && record.messageId !== undefined ? [String(record.messageId)] : []), ...(record.appRowId === undefined ? [] : [record.appRowId])];
   return { id: `outbox:${record.id}`, at: record.deliveredAt ?? record.createdAt, surface, kind: 'said', text, providerIds,
     ...(whole ? {} : { reason: PARTLY_SENT }), ...(runId ? { runId } : {}) };
 };

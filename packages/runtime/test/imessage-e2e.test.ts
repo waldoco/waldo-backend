@@ -29,6 +29,7 @@ import { TelegramFinalOutbox, outboxRunNotes } from '../src/channels/telegram-fi
 import { observeIMessageReports } from '../src/channels/imessage/scheduled-route';
 import { armTaskJobsWake, TASK_JOBS_DUE_KEY } from '../src/scheduler/alarm-slot';
 import { jobBook } from '../src/tasks/jobs';
+import { loopJobs } from '../src/tasks/loop-jobs';
 import { OwnerDO } from '../src/channels/owner-do';
 import type { OwnerHost } from '../src/channels/imessage/owner-runtime';
 import { reconnectNoticeText } from '../src/connectors/google-reconnect';
@@ -1425,6 +1426,70 @@ it('an iMessage-only owner\'s due reminder goes out on iMessage and settles once
     expect(state.storage.sql.exec("SELECT id FROM schedule WHERE kind = 'reminder'").toArray()).toEqual([]);
   });
 });
+
+// On the one timeline an owner whose only surface is iMessage has one chain, their iMessage chat: a reminder iMessage delivered
+// is one row there, written by its delivery, and the runs Waldo starts read that chain. The suite's own switches leave the
+// timeline off, so an owner object built with it on settles and runs over the same storage.
+it('on the one timeline, an iMessage-only owner\'s delivered reminder joins their chat once, and their next turn and Waldo\'s runs read it', async () => {
+  const w = await world();
+  await iMessageOnly(w);
+  await runInDurableObject(w.ownerStub, async (_i, state) => { await seedDueReminder(state); });
+  proof.reply = REMINDER;
+  try { await runDurableObjectAlarm(w.ownerStub); await w.settle(); } finally { proof.reply = 'Scripted owner reply.'; }
+  await new Promise(resolve => setTimeout(resolve, 300));
+  await runDurableObjectAlarm(w.ownerStub); await w.settle();
+  await w.pump();
+  const { delivery } = await w.host.pull();
+  expect(delivery, 'the reminder reached the bridge').not.toBeNull();
+  await w.host.postResult(delivery!, await w.host.execute(delivery!));
+  await w.settle();
+  await vi.waitFor(async () => expect(await runInDurableObject(w.ownerStub, async (_i, state) =>
+    deliveryRecords(state).filter((row) => row.reminder).map((row) => row.status))).toEqual(['delivered']), { timeout: 5_000, interval: 50 });
+  const rows = (state: DurableObjectState) => [...state.storage.kv.list<{ id?: string; chatId?: string; role?: string; surface?: string; modelPayload?: string }>({ prefix: 'canonical-owner-v1:' })]
+    .map(([, row]) => row).filter(row => row && typeof row === 'object' && typeof row.modelPayload === 'string');
+  const chat = JSON.stringify(['imessage', w.host.bridgeId, w.host.accountId, CHAT]);
+  await runInDurableObject(w.ownerStub, async (instance, state) => {
+    const alarm = vi.spyOn(instance as OwnerDO, 'alarm').mockResolvedValue(undefined);
+    const timeline = new OwnerDO(state, { ...env, WALDO_ONE_TIMELINE: '1' } as never);
+    try {
+      await OwnerDO.prototype.alarm.call(timeline);
+      const record = deliveryRecords(state).find((row) => row.reminder)!;
+      // Settling it again finds the row its delivery wrote.
+      await (timeline as unknown as { setup(kind: string): { settleFinal(record: object): Promise<void> } }).setup('imessage').settleFinal(record);
+      const delivered = rows(state).filter(row => row.modelPayload!.includes(REMINDER) && row.id?.startsWith('delivered:'));
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]).toMatchObject({ role: 'assistant', surface: 'imessage', chatId: chat });
+    } finally { alarm.mockRestore(); }
+  });
+  // The owner's next iMessage turn reads it.
+  await handedTurn(w, 'What was that about?');
+  expect(proof.turns.at(-1)).toContain(REMINDER);
+  // So does a run Waldo starts, beside the owner's own words.
+  const turns = proof.turns.length;
+  await runInDurableObject(w.ownerStub, async (instance, state) => {
+    const alarm = vi.spyOn(instance as OwnerDO, 'alarm').mockResolvedValue(undefined);
+    const timeline = new OwnerDO(state, { ...env, WALDO_ONE_TIMELINE: '1' } as never);
+    try {
+      await loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now)
+        .arm({ id: 'follow_up:imessage-timeline', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Look in on the call with Sam.', set_by: 'model' });
+      await OwnerDO.prototype.alarm.call(timeline);
+    } finally { alarm.mockRestore(); }
+  });
+  const run = proof.turns.slice(turns).find(input => input.includes('Look in on the call with Sam.'));
+  expect(run, 'the run reached the model').toBeDefined();
+  // Read as history: the messages before the run's own, not the run's own record of what it told the owner.
+  const input = JSON.parse(run!) as unknown;
+  expect(Array.isArray(input), 'the run reads a history before its own message').toBe(true);
+  const history = JSON.stringify((input as unknown[]).slice(0, -1));
+  expect(history).toContain(REMINDER);
+  expect(history).toContain('What was that about?');
+  // Read there as a row, the reminder is not told again in the run's Told today.
+  const moment = JSON.stringify((input as unknown[]).at(-1));
+  expect(moment).toContain('Told today');
+  expect(moment.slice(moment.indexOf('Told today'), moment.indexOf('New since the last run'))).not.toContain(REMINDER);
+  // The run's own instructions stay off the owner's chat.
+  await runInDurableObject(w.ownerStub, async (_i, state) => expect(rows(state).some(row => row.modelPayload!.includes('Look in on the call with Sam.'))).toBe(false));
+}, 20_000);
 
 it('an iMessage-only owner\'s reminder that the bridge proves it never sent fails its run and keeps its note', async () => {
   const w = await world();
