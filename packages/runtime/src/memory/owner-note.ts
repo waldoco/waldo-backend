@@ -1,9 +1,14 @@
-import type { ConversationModelMessage, EndRunArgs } from '@waldo/contracts';
+import type { ConversationModelMessage, EndRunArgs, LLMTool, LLMToolTurn } from '@waldo/contracts';
 import type { NotePassInput } from './note-pass-input';
 export type { NotePassInput };
 import type { RoundInput } from '../conversation/tool-rounds';
 import { HEALTH_READ_TOOLS } from '../tools/loaded';
 import { USE_TOOL } from '../tools/loader';
+import type { DispatchToolOptions, ToolDispatcherContext } from '../tools/dispatcher';
+import { flushToMemoryFiles } from '../conversation/files-flush';
+import type { ToolLoopStep } from '../conversation/tool-loop';
+import { ClosedRunError } from '../channels/run-effect-scope';
+import type { TurnLogEntry } from '../channels/owner-turn-types';
 
 // What Waldo knows of the owner is its profile memory file, which every run sees. Each run Waldo starts ends with this pass:
 // the model reads what the run was shown and did, with memory_files as its only tool, and brings the profile up to date on
@@ -39,6 +44,25 @@ export const notePassMessages = (files: string, input: NotePassInput): readonly 
   input.rounds.length ? `What the run did:\n${input.rounds.map(roundText).join('\n')}` : 'The run called no tools.',
   endText(input.end),
 ].filter(Boolean).join('\n\n') }];
+
+// The pass itself, after a run Waldo started: memory_files is its one tool and the files are in front of it. It never throws:
+// a pass that fails leaves the profile as it was and logs its code, and the run it follows has already settled.
+export const runNotePass = async (input: NotePassInput, deps: Readonly<{
+  handler: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] | undefined;
+  files: string;
+  ctx: ToolDispatcherContext;
+  step: (system: string, messages: readonly ConversationModelMessage[], tools: readonly LLMTool[] | undefined, turns: readonly LLMToolTurn[]) => ReturnType<ToolLoopStep>;
+  log: (entry: TurnLogEntry) => void;
+}>): Promise<void> => {
+  if (!deps.handler) return;
+  const started = Date.now(), messages = notePassMessages(deps.files, input);
+  try {
+    await flushToMemoryFiles({ handler: deps.handler, outside: input.outside, ctx: deps.ctx, step: (tools, turns) => deps.step(OWNER_NOTE_PASS, messages, tools, turns) });
+    deps.log({ trace: input.trace, hop: 'owner_note', ms: Date.now() - started, ok: true });
+  } catch (error) {
+    deps.log({ trace: input.trace, hop: 'owner_note', ms: Date.now() - started, ok: false, code: error instanceof ClosedRunError ? 'closed' : 'failed' });
+  }
+};
 
 // Whether the run was shown or read someone else's words: a fact from outside, or a tool result that carried outside text.
 export const runReadOutside = (factsOutside: boolean, rounds: readonly RoundInput[]): boolean =>
