@@ -46,7 +46,7 @@ import { MODEL_UNREACHABLE_REPLY, ownerModelAccess, ownerModelGateway, ownerMode
 import { OWNER_TURN_CALL_TIMEOUT_MS, toolRoundsFor, turnDeadlineFor, withCallDeadline } from '../llm/time-budget';
 import { modelCost, usageAnomalous, usageOf } from '../llm/pricing';
 import { InMemoryCircuitBreaker, ModelUnavailableError, modelDownReason, observedBreaker, RuntimeLLMProvider, TurnSanitiseMemo, type LLMGatewayAdapter, type RouteSpendState } from '../llm/provider';
-import { MEMORY_FILES_FLUSH, messagingSystemPrompt, ownerClockLine, unconnectedLine, VOICE_VERSION } from '../prompt/messaging-behavior';
+import { MEMORY_FILES_FLUSH, messagingSystemPrompt, ownerClockLine, ownerHeadPrompt, turnBehaviour, unconnectedLine, VOICE_VERSION } from '../prompt/messaging-behavior';
 import { flushToMemoryFiles } from '../conversation/files-flush';
 import { runNotePass } from '../memory/owner-note';
 import { carryEach } from '../conversation/carry-each';
@@ -98,7 +98,8 @@ const SHARED_HEALTH_LABEL = "Shared health today (derived by the app from the ow
 // the approval desk and never execute directly), so they pass this gate; execute_action and
 // delete/restore_message still halt. The taint gate still runs before this and blocks
 // external-tainted privileged calls outright.
-const NO_DIRECT: ReadonlySet<string> = new Set();
+// The direct tools every turn shares, chat and run alike, so both send one tool list.
+const SHARED_DIRECT: ReadonlySet<string> = new Set(LOOK_BACK_DIRECT);
 // Tools a run holds whatever its job names: a reviewed procedure reaches nothing, and read_tool_output pages only this run's
 // own stored results, which its other tools' answers point at.
 export const EVERY_RUN_TOOLS: readonly string[] = ['skills_load', 'read_tool_output', END_RUN_TOOL];
@@ -615,10 +616,10 @@ export const createOwnerResponder = (
       // A run that holds any tool can get a result too long to show, which points at read_tool_output, so it holds that too.
       const pointsBack = offered === undefined || offered.length > 0;
       // What only some runs may do is refused per call at dispatch from these facts (run-authority runToolRefusal), never by
-      // leaving a tool out. end_run is run control, not a capability: the owner's chat ends by its reply, so it is not shown it.
+      // leaving a tool out: the owner's chat holds end_run too, refused there, so chat and run share one tool list.
       const runTools = ownerRunFacts({ ownerTurn: activeOwnerTurn !== undefined, chat: ownerTurnActive, ownerMemoryWrites: activeOwnerTurn?.memoryWrites, jobRun: backgroundToolNames !== undefined,
         runScope: privateRunScope !== undefined, asyncTools: asyncTools(), probeSuppressesMemory: probeGuard?.suppressMemory === true });
-      const { handlers: admittedHandlers, report: eligibility } = await offeredHandlers(handlers.filter(handler => (offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || handler.name === 'flag_stranger_content' || (handler.name === 'read_tool_output' && pointsBack)) && (handler.name !== END_RUN_TOOL || !ownerTurnActive)));
+      const { handlers: admittedHandlers, report: eligibility } = await offeredHandlers(handlers.filter(handler => (offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || handler.name === 'flag_stranger_content' || (handler.name === 'read_tool_output' && pointsBack))));
       await assertCurrent();
       const turnDirect: ReadonlySet<string> = new Set([...backgroundDirect, ...(privateOwner?.promotedTools?.() ?? [])]);
       if (eligibility.not_connected + eligibility.not_configured + eligibility.check_failed > 0) log({ trace, hop: 'tool_eligibility', ms: Date.now() - eligibilityStarted, ok: true, detail: `not_connected=${eligibility.not_connected} not_configured=${eligibility.not_configured} check_failed=${eligibility.check_failed}` });
@@ -848,10 +849,8 @@ export const createOwnerResponder = (
             turns: { kind: 'turns', turns },
           }, held, forgetBarrierMode);
           const instructions = {
-            behavior: messagingSystemPrompt(turnHandlers.map((handler) => handler.name), surfacePresentation, {
-              toolSearch: harnessLoader ? 'harness' : providerSearch, direct: backgroundDirect,
-              background: asyncTools() && turnHandlers.some((handler) => handler.name === 'start_task'),
-            }) + `\n\n${CHAT_SAFETY_INSTRUCTION}`,
+            behavior: ownerHeadPrompt(turnHandlers.map((handler) => handler.name), { toolSearch: harnessLoader ? 'harness' : providerSearch, direct: backgroundDirect })
+              + `\n\n${CHAT_SAFETY_INSTRUCTION}`,
             skillCatalog: skillMetadata, orders: cut.orders, reasons: reasons?.instructions,
             procedure: skillPrompt || undefined,
             memoryFiles: privateOwner?.memoryFiles?.(model),
@@ -867,6 +866,7 @@ export const createOwnerResponder = (
               instructions,
               facts: {
                 clock: turnClockLine ??= ownerClockLine(clock, ownerTurnActive),
+                behavior: turnBehaviour(surfacePresentation, turnHandlers.map((handler) => handler.name), asyncTools() && turnHandlers.some((handler) => handler.name === 'start_task')),
                 today,
                 // The owner's message is the composer's staged input, so only its operations material joins it.
                 reasons: reasons?.operations,
@@ -893,12 +893,12 @@ export const createOwnerResponder = (
           const ownTail = current.content + (cut.replyQuote ? '\n\n' + cut.replyQuote : '') + (cut.jobContext ? '\n\n' + cut.jobContext : '') + added;
           // A run Waldo started reads only the newest of the owner's conversation, so it is told where the rest is.
           const lookBack = !ownerTurnActive && turnHandlers.some((handler) => handler.name === 'search_episodes') ? `\n\n${LOOK_BACK}` : '';
-          entries[entries.length - 1] = { ...current, content: ownTail + lookBack + built.suffix.text };
+          // A loop run's standing sections ride its own message after the history, so its system prompt stays the chat's.
+          const standing = ownerTurnActive || !backgroundScope?.standing ? '' : `\n\n${backgroundScope.standing}`;
+          entries[entries.length - 1] = { ...current, content: ownTail + lookBack + standing + built.suffix.text };
           const browserImages = privateOwner?.skillHost?.browserAttachments?.(privateRunScope) ?? [];
           const attachments = openedFiles.with([...(pending ?? []), ...browserImages]);
-          // A loop run's standing sections end its system prompt, so the history's hour marker keeps them for the next run.
-          const standing = ownerTurnActive ? undefined : backgroundScope?.standing;
-          const system = { text: standing ? `${turnPrompt.system}\n\n${standing}` : turnPrompt.system, sections: turnPrompt.sections, contextSections: built.suffix.sections };
+          const system = { text: turnPrompt.system, sections: turnPrompt.sections, contextSections: built.suffix.sections };
           const files = attachments.length ? attachments : undefined;
           // The reply step serves machine turns too (reminders, jobs, cards, briefs); only the owner's own turn, and a late answer
           // to it, gets the chat model.
@@ -953,8 +953,8 @@ export const createOwnerResponder = (
   let waldoFirstRun = false;
   // A confirm_first standing order's fire: nothing that changes something runs until the owner confirms (safety.heldTool).
   let changesHeld = false;
-  // Tools a job's prompt names to be offered directly under the harness loader; none for any other turn.
-  let backgroundDirect: ReadonlySet<string> = NO_DIRECT;
+  // Tools offered directly under the harness loader: the shared ones, plus any a job's prompt names.
+  let backgroundDirect: ReadonlySet<string> = SHARED_DIRECT;
   // The reply this turn just sent, so chooseReaction reacts to the exchange (gist of what the
   // owner saw) instead of the owner's message alone - the 😢-on-stress class (2026-09-27 sweep).
   let lastReply: string | undefined;
@@ -1337,7 +1337,7 @@ export const createOwnerResponder = (
         waldoFirstRun = waldoFirst === true;
         changesHeld = holdChanges === true;
         const jobTools = listed !== undefined && !listed.includes('open_loop') ? [...listed, 'open_loop' as const] : listed;
-        backgroundDirect = new Set([...(directTools ?? []), ...LOOK_BACK_DIRECT]);
+        backgroundDirect = new Set([...(directTools ?? []), ...SHARED_DIRECT]);
         // A late answer to the owner's own message runs as that message's turn would have: its owner-only tools, memory grounded in
         // its words, the owner's say-so for inward writes. It stays a machine turn otherwise, so it is stored as Waldo's run, never
         // as a new owner message, and a provider outage defers it through its job instead of promising another retry.
@@ -1350,7 +1350,7 @@ export const createOwnerResponder = (
         flagCarried = lateOwner?.flagged === true || runScope?.resume?.flagged === true;
         return await converse(id, conversationRef, said, time, false, surface, jobTools);
       } finally {
-        if (lateOwner) activeOwnerTurn = undefined; backgroundCurrent = undefined; backgroundScope = undefined; transientDecision = false; promptContext = ''; backgroundSourceTaint = null; markFollowsReads = false; maliciousFlag = false; flagCarried = false; backgroundOwnerModel = false; planningRun = false; pending = undefined; backgroundDirect = NO_DIRECT; waldoFirstRun = false; changesHeld = false; }
+        if (lateOwner) activeOwnerTurn = undefined; backgroundCurrent = undefined; backgroundScope = undefined; transientDecision = false; promptContext = ''; backgroundSourceTaint = null; markFollowsReads = false; maliciousFlag = false; flagCarried = false; backgroundOwnerModel = false; planningRun = false; pending = undefined; backgroundDirect = SHARED_DIRECT; waldoFirstRun = false; changesHeld = false; }
     },
     async consolidate(trace, day, sides, policy) {
       const asOwner = await asOwnerJob(trace, job => job.consolidate(trace, day, sides, policy));

@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { validModelCredential } from './credential-shape';
-import { ANTHROPIC_PROVIDER, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMHistoryRound, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
+import { ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_OPUS_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER, MODEL_REASONING, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMHistoryRound, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
 import { OUTPUT_ITEM_PROVIDER, outputItemProvider, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice, providerErrorLabel } from './provider';
 import type { ReplyDeltaSink } from '../conversation/reply-stream';
 import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS, OWNER_TEXT_LEAD, MEMORY_FILES_LEAD } from '../prompt/messaging-behavior';
@@ -72,12 +72,14 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
       return { ok: false, code: 'invalid_args', error: 'Anthropic adapter received an attachment type it cannot send', unsendable: true };
     }
     const cached = input.step.cache === 'anthropic_native';
-    const { messages: rendered, historyEnd } = wire;
+    const { messages: rendered, historyEnd, ownMessage } = wire;
     const scheduled = input.request.cache_profile === 'scheduled';
     const ownerKeep = scheduled && input.request.owner_cache_minutes === true ? MINUTES : HOUR;
-    const messages = cached
+    const turnEffort = cached ? effortInTurn(input.request) : undefined;
+    const marked = cached
       ? withMessageBreakpoints(rendered, filesAt(input.request.system) > 0 ? 2 : 3, scheduled ? (at) => at <= historyEnd ? ownerKeep : MINUTES : () => HOUR)
       : rendered;
+    const messages = turnEffort ? withTurnEffort(marked, ownMessage, turnEffort.own) : marked;
 
     input.runScope?.admit();
     const controller = new AbortController();
@@ -95,11 +97,12 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
         ...(input.request.system ? { system: systemPrompt(input.request.system, cached, input.request.system_owner_from, ownerKeep) } : {}),
         messages,
         ...toolsParams(input.request),
-        ...outputConfig(input.request),
+        ...outputConfig(turnEffort ? { ...input.request, reasoning_effort: turnEffort.base } : input.request),
         ...(this.replayThinking ? { thinking: BOUND_THINKING } : {}),
       };
       const client = this.client;
-      const headers = this.replayThinking ? { 'anthropic-beta': THINKING_BINDING_BETA } : undefined;
+      const betas = [...(this.replayThinking ? [THINKING_BINDING_BETA] : []), ...(turnEffort ? [TURN_EFFORT_BETA] : [])];
+      const headers = betas.length ? { 'anthropic-beta': betas.join(',') } : undefined;
       let ttftMs: number | undefined;
       const send = async (params: Anthropic.MessageCreateParamsNonStreaming) => {
         let message: Anthropic.Message;
@@ -332,7 +335,7 @@ function attachmentBlock(file: LLMAttachment): Anthropic.ContentBlockParam | nul
 // Null when an attachment has no Messages API block; the caller refuses the request before any call.
 // historyEnd is the index, counted over every block of every message, of the last block the history gave, before the
 // request's current message; -1 when there is no history.
-function messagesInput(request: LLMRequest, replayThinking: boolean): Readonly<{ messages: Anthropic.MessageParam[]; historyEnd: number }> | null {
+function messagesInput(request: LLMRequest, replayThinking: boolean): Readonly<{ messages: Anthropic.MessageParam[]; historyEnd: number; ownMessage: number }> | null {
   const history: Array<{ role: 'user' | 'assistant'; content: Anthropic.ContentBlockParam[] }> = [];
   // Roles alternate on the wire: consecutive same-role entries join one message as separate blocks.
   const add = (role: 'user' | 'assistant', block: Anthropic.ContentBlockParam) => {
@@ -349,6 +352,7 @@ function messagesInput(request: LLMRequest, replayThinking: boolean): Readonly<{
     if (message.content.trim().length === 0) continue;
     add(message.role, { type: 'text', text: message.content });
   }
+  const ownMessage = history.length - 1;
   const files: Anthropic.ContentBlockParam[] = [];
   for (const file of request.attachments ?? []) {
     const block = attachmentBlock(file);
@@ -384,8 +388,22 @@ function messagesInput(request: LLMRequest, replayThinking: boolean): Readonly<{
     });
     history.push({ role: 'user', content: round.turns.map(toolResult) });
   }
-  return { messages: history, historyEnd };
+  return { messages: history, historyEnd, ownMessage };
 }
+
+// The effort a call asks for rides its own turn, not the request: a top-level effort is part of every message's cache key
+// (the caching guide's invalidation hierarchy), so a run asking for more thought than the owner's chat would read none of
+// the chat's history back. The request keeps the model's own effort, the one the chat sends, and an effort-only system
+// message after the call's own message sets the effort for its reply (beta mid-conversation-output-config-2026-07-01, on
+// these models with thinking on, which they always run here). Later rounds send it again in the same place.
+const TURN_EFFORT_BETA = 'mid-conversation-output-config-2026-07-01';
+const TURN_EFFORT_MODELS: ReadonlySet<string> = new Set([ANTHROPIC_CLAUDE_OPUS_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL]);
+const effortInTurn = (request: LLMRequest): Readonly<{ base: NonNullable<LLMRequest['reasoning_effort']>; own: NonNullable<LLMRequest['reasoning_effort']> }> | undefined => {
+  const base = MODEL_REASONING[request.model]?.effort;
+  return base && request.reasoning_effort && request.reasoning_effort !== base && TURN_EFFORT_MODELS.has(request.model) ? { base, own: request.reasoning_effort } : undefined;
+};
+const withTurnEffort = (messages: readonly Anthropic.MessageParam[], own: number, effort: string): Anthropic.MessageParam[] =>
+  [...messages.slice(0, own + 1), { role: 'system', content: [], output_config: { effort } } as unknown as Anthropic.MessageParam, ...messages.slice(own + 1)];
 
 const historyRounds = (request: LLMRequest): readonly LLMHistoryRound[] => request.messages.flatMap((message) => message.prior_rounds ?? []);
 const toolUse = (turn: LLMHistoryRound): Anthropic.ToolUseBlockParam => ({ type: 'tool_use', id: turn.call.call_id, name: turn.call.name, input: toolInput(turn.call.arguments) });

@@ -5,6 +5,7 @@ import {
   ANTHROPIC_CLAUDE_OPUS_5_5_MODEL,
   ANTHROPIC_CLAUDE_SONNET_5_5_MODEL,
   ANTHROPIC_PROVIDER,
+  MODEL_REASONING,
   type LLMRequest,
 } from '@waldo/contracts';
 import { AnthropicMessagesAdapter } from '../src/llm/anthropic';
@@ -18,8 +19,9 @@ import { reactionSchema } from '../src/channels/reactions';
 
 function gatewayRequest(model: LLMRequest['model'] = ANTHROPIC_CLAUDE_OPUS_5_5_MODEL, cache: 'none' | 'anthropic_native' = 'none'): LLMGatewayRequest {
   const step = { provider: ANTHROPIC_PROVIDER, model, cache };
+  // On the cached route a call asks the model's own effort, as the owner's chat does; another effort rides its own turn.
   return {
-    request: { model, system: 'Be concise.', messages: [{ role: 'user', content: 'Say hello.' }], max_tokens: 32, temperature: 0.2, reasoning_effort: 'low' },
+    request: { model, system: 'Be concise.', messages: [{ role: 'user', content: 'Say hello.' }], max_tokens: 32, temperature: 0.2, reasoning_effort: cache === 'anthropic_native' ? MODEL_REASONING[model]?.effort ?? 'low' : 'low' },
     route: { trigger: 'user_message', primary: step, fallback: [], floor: 'template' },
     step,
     context: 'full_context',
@@ -52,6 +54,31 @@ describe('AnthropicMessagesAdapter request shape', () => {
     expect(bodies[0]).toMatchObject({ model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, system: [{ type: 'text', text: 'Be concise.', cache_control: { type: 'ephemeral', ttl: '1h' } }] });
     expect(bodies[0]).not.toHaveProperty('temperature');
     expect(bodies[0]).not.toHaveProperty('thinking');
+  });
+
+  it('on the cached route, keeps the model\'s own effort on the request and sets a call\'s other effort for its own turn', async () => {
+    const headers: unknown[] = [];
+    const bodies: Array<Record<string, unknown>> = [];
+    const adapter = new AnthropicMessagesAdapter({ apiKey: 'test-key', client: { messages: { create: async (body: Record<string, unknown>, options?: { headers?: unknown }) => { bodies.push(body); headers.push(options?.headers); return reply([{ type: 'text', text: 'Done.' }]); } } } as never });
+    const asking = (effort: LLMRequest['reasoning_effort'], cache: 'none' | 'anthropic_native' = 'anthropic_native') => {
+      const base = gatewayRequest(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, cache);
+      return { ...base, request: { ...base.request, reasoning_effort: effort, messages: [{ role: 'user' as const, content: 'Earlier.' }, { role: 'assistant' as const, content: 'Noted.' }, { role: 'user' as const, content: 'This run: look in.' }],
+        tool_turns: [{ call: { call_id: 'c1', name: 'read_memory', arguments: '{}' }, output: '{"ok":true}', prior_items: [] }] } };
+    };
+    await adapter.complete(asking('high'));
+    // The history and the run's own message, then its effort, then its own rounds: what came before is the chat's prefix.
+    expect(bodies[0]).toMatchObject({ output_config: { effort: 'medium' } });
+    expect((bodies[0]!.messages as Array<{ role: string }>).map(message => message.role)).toEqual(['user', 'assistant', 'user', 'system', 'assistant', 'user']);
+    expect((bodies[0]!.messages as unknown[])[3]).toEqual({ role: 'system', content: [], output_config: { effort: 'high' } });
+    expect(headers[0]).toEqual({ 'anthropic-beta': 'mid-conversation-output-config-2026-07-01' });
+    // The model's own effort, and any effort off the cached route, stay on the request.
+    await adapter.complete(asking('medium'));
+    await adapter.complete(asking('high', 'none'));
+    expect((bodies[1]!.messages as Array<{ role: string }>).some(message => message.role === 'system')).toBe(false);
+    expect(bodies[1]).toMatchObject({ output_config: { effort: 'medium' } });
+    expect(bodies[2]).toMatchObject({ output_config: { effort: 'high' } });
+    expect((bodies[2]!.messages as Array<{ role: string }>).some(message => message.role === 'system')).toBe(false);
+    expect(headers[1]).toBeUndefined();
   });
 
   it('marks the system prompt as a cache breakpoint on an anthropic_native step only', async () => {
