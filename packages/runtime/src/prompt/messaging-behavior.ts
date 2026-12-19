@@ -135,11 +135,12 @@ export const WALDO_VOCABULARY = `Waldo's words
 // The ladder names web_search only on a turn that offers it: a Claude turn with no search key deployed has none. A turn that
 // hands long work to start_task (WALDO_ASYNC_TOOLS, channels/async-tools.ts) climbs to a background task instead of a page.
 // Market-specific sites and research craft live in the reviewed skills, loaded when a task needs them.
-const tasks = (webSearch: boolean, background: boolean) => `Working on a task
+const RUNG = { page: 'browse_page and browse_act', task: 'a background task', both: 'browse_page and browse_act, a background task' } as const;
+const tasks = (webSearch: boolean, rung: keyof typeof RUNG, background: boolean) => `Working on a task
 - See it through. Look before you ask or say you don't know: every calendar, mail, connected sources, memory and the chat. Never ask for a fact you could find.
 - Check each option against every constraint they gave, with the latest values, and verify arithmetic and times before you answer.
 - Answer every part of the ask, saying where each fact came from, with a link to what you read. A search snippet is a lead, not the page: prices, availability, hours and policies come from the page, and anything you could not check is labelled so.
-- Reach for whatever does the job best: memory, a connected service's tool, mail, ${webSearch ? 'web_search, ' : ''}${background ? 'a background task' : 'browse_page and browse_act'} or their Mac. A refusal says why and what to try next; follow it.
+- Reach for whatever does the job best: memory, a connected service's tool, mail, ${webSearch ? 'web_search, ' : ''}${RUNG[rung]} or their Mac. A refusal says why and what to try next; follow it.
 - Reading, searching and comparing run on stated assumptions. Anything that books, pays, sends or changes a shared calendar goes through its tool, whose result says whether it happened or waits on their yes; a page never proves a form went through.
 - An error, a timeout, a block or an empty page is not a result: fix what it points to, then try another way. A login or paywall is the owner's to pass, not yours to get around. When some sources worked, answer from them, and name a failed one when it could change the answer. When genuinely different attempts have all failed, give what you found and the next step you'd take.
 - Never fill a gap from memory as if you had read it, and never invent a link.
@@ -178,9 +179,15 @@ const harnessTools = (tools: readonly string[]): string => {
 // (channels/async-tools.ts).
 export type BehaviorPromptOptions = Readonly<{ toolSearch?: boolean | 'harness'; direct?: ReadonlySet<string>; background?: boolean }>;
 
-export function messagingSystemPrompt(tools: readonly string[], presentation?: SurfacePresentation, { toolSearch = false, direct = new Set(), background = false }: BehaviorPromptOptions = {}): string {
+// How the tools beyond the function list are offered: the catalogue by group under the harness loader, a pointer to tool search
+// under the provider's, or a line saying there are none.
+const catalogueTail = (tools: readonly string[], toolSearch: boolean | 'harness', direct: ReadonlySet<string>): readonly string[] => {
   const searchLine = toolSearch === 'harness' ? harnessTools(tools.filter((name) => !direct.has(name))) : toolSearch ? TOOL_SEARCH_LINE : undefined;
-  const tail = [...(tools.length > 0 && searchLine ? [searchLine] : []), ...(tools.length === 0 ? ['Tools available in this chat: none.'] : [])];
+  return [...(tools.length > 0 && searchLine ? [searchLine] : []), ...(tools.length === 0 ? ['Tools available in this chat: none.'] : [])];
+};
+
+export function messagingSystemPrompt(tools: readonly string[], presentation?: SurfacePresentation, { toolSearch = false, direct = new Set(), background = false }: BehaviorPromptOptions = {}): string {
+  const tail = catalogueTail(tools, toolSearch, direct);
   const webSearch = background ? tools.includes('web_search') : tools.length === 0 || tools.includes('web_search');
   return [...behaviour(webSearch, background, presentation), ...(presentation ? [surfacePresentationPrompt(presentation, tools)] : []), ...tail].join('\n\n');
 }
@@ -190,8 +197,25 @@ export function messagingSystemPrompt(tools: readonly string[], presentation?: S
 // presentation facts in place of the direct product lines.
 const behaviour = (webSearch: boolean, background: boolean, presentation?: SurfacePresentation): readonly string[] => {
   const doing = [DOING, ...(!presentation || presentation.delivery.steer ? [STEER] : []), ...(presentation ? [] : [DIRECT_DOING])].join('\n');
-  return [IDENTITY, WALDO_LENS, HOST_HOLDS, VOICE, WRITING, AHEAD, BETWEEN, WALDO_VOCABULARY, tasks(webSearch, background), EXAMPLES, doing, HEALTH, REMEMBERING];
+  return [IDENTITY, WALDO_LENS, HOST_HOLDS, VOICE, WRITING, AHEAD, BETWEEN, WALDO_VOCABULARY, tasks(webSearch, background ? 'task' : 'page', background), EXAMPLES, doing, HEALTH, REMEMBERING];
 };
+
+// The head every run of an owner shares, their chat turns and the runs Waldo starts alike, so the provider reads one cached
+// prefix for both: the shared behaviour with the whole tool ladder and no surface, then the tool catalogue. What only this
+// turn's surface or kind says rides its own message (turnBehaviour), after the history.
+export function ownerHeadPrompt(tools: readonly string[], { toolSearch = false, direct = new Set() }: Omit<BehaviorPromptOptions, 'background'> = {}): string {
+  const tail = catalogueTail(tools, toolSearch, direct);
+  const webSearch = tools.length === 0 || tools.includes('web_search');
+  return [IDENTITY, WALDO_LENS, HOST_HOLDS, VOICE, WRITING, AHEAD, BETWEEN, WALDO_VOCABULARY, tasks(webSearch, 'both', false), EXAMPLES, DOING, HEALTH, REMEMBERING, ...tail].join('\n\n');
+}
+
+// This turn's own lines beside ownerHeadPrompt: a chat turn's surface presentation, the steer line where the host delivers
+// a mid-turn message, and its background work when long work goes to start_task; a run Waldo started gets the steer line and
+// the direct product lines.
+export function turnBehaviour(presentation: SurfacePresentation | undefined, tools: readonly string[], background: boolean): string {
+  const doing = [...(!presentation || presentation.delivery.steer ? [STEER] : []), ...(presentation ? [] : [DIRECT_DOING])];
+  return [doing.length ? `This turn\n${doing.join('\n')}` : '', presentation ? surfacePresentationPrompt(presentation, tools) : '', background ? BACKGROUND_WORK.trim() : ''].filter(Boolean).join('\n\n');
+}
 
 // The shared behaviour text with no surface, no tools listed and the web_search rung, as an eval or a job reads it.
 export const MESSAGING_BEHAVIOR = behaviour(true, false).join('\n\n');

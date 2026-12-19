@@ -109,8 +109,12 @@ export const openedForTurn = <Opened extends { updateId: number; runId: string }
 export const iMessageTurnText = (record: Pick<IMessageInboxRecord, 'text' | 'media'>): string =>
   record.text || iMessageMediaNotes(record.media?.files ?? []).map(note => note.text).join('\n');
 
-/** Owner context for one running iMessage record: surfaceOwnerAdmission re-reads authority whenever its last matching read has aged out. */
-export const iMessageOwnerContext = async (host: OwnerHost, record: IMessageInboxRecord, scope: RunEffectScope, sources: Pick<OwnerContextSources, 'ownerProfile' | 'health'> = {}) => {
+/**
+ * Owner context for one running iMessage record: surfaceOwnerAdmission re-reads authority whenever its last matching read has
+ * aged out. onOwnerChain: the turn runs on the owner's own chain, the one their app turns and Waldo's runs read (an owner with
+ * the app, on the one timeline); otherwise on the iMessage chat's own chain.
+ */
+export const iMessageOwnerContext = async (host: OwnerHost, record: IMessageInboxRecord, scope: RunEffectScope, sources: Pick<OwnerContextSources, 'ownerProfile' | 'health'> = {}, onOwnerChain = false) => {
   const lookup = async () => {
     scope.admit();
     const a = await currentIMessageAuthority(host.env, record);
@@ -118,8 +122,8 @@ export const iMessageOwnerContext = async (host: OwnerHost, record: IMessageInbo
     return { ownerId: a.ownerId, bindingRef: a.presenceId ?? a.bridgeId, revision: a.revision, physicalDoId: host.id.toString() };
   };
   const context = createOwnerTurnContext(await surfaceOwnerAdmission({ scope, lookup, expectedPhysicalDoId: host.id.toString(), surface: 'imessage',
-    subject: record.binding.subject, occurrenceKey: record.dedupKey, occurredAt: Math.min(record.occurredAt, record.admittedAt), text: iMessageTurnText(record) }), { conversationRef: record.conversationRef, ...sources });
-  if (context.conversationRef !== record.conversationRef) throw new ClosedRunError();
+    subject: record.binding.subject, occurrenceKey: record.dedupKey, occurredAt: Math.min(record.occurredAt, record.admittedAt), text: iMessageTurnText(record) }), { ...(onOwnerChain ? {} : { conversationRef: record.conversationRef }), ...sources });
+  if (!onOwnerChain && context.conversationRef !== record.conversationRef) throw new ClosedRunError();
   return context;
 };
 

@@ -19,13 +19,14 @@ afterEach(() => { vi.useRealTimers(); });
 // and can load a procedure on its own; the reminder's read-only tool list is otherwise what it was.
 const SKILL = CURATED_SKILLS.find(skill => skill.name === 'reminders-and-watches')!;
 const REPLY = 'Time to call Sam.';
-const model = vi.hoisted(() => ({ systems: [] as string[], tools: [] as string[][], step: 0 }));
+const model = vi.hoisted(() => ({ systems: [] as string[], inputs: [] as string[], tools: [] as string[][], step: 0 }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete({ request }: LLMGatewayRequest) {
     const done = (text: string, tool_calls?: Array<{ call_id: string; name: string; arguments: string }>) => ({ ok: true as const, data: { model: request.model, text, ...(tool_calls ? { tool_calls } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (request.response_format) return done('{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}');
     model.systems.push(request.system ?? '');
+    model.inputs.push(JSON.stringify(request.messages));
     model.tools.push((request.tools ?? []).map(tool => tool.name));
     return model.step++ === 0 ? done('', [{ call_id: 'load', name: 'skills_load', arguments: JSON.stringify({ name: SKILL.name, version: SKILL.version }) }]) : done(REPLY);
   } };
@@ -71,8 +72,9 @@ it.each([['default', undefined], ['harness', 'harness']] as const)('a due remind
       expect(model.systems[0]).not.toContain(SKILL.body_markdown);
       expect(model.systems[1]).toContain(SKILL.body_markdown);
       expect(model.tools[0]).toContain('skills_load');
-      // The reminder may do what the owner asked for (a send goes on their card), but never installs or disables a skill.
-      for (const lifecycle of ['skills_install', 'skills_disable']) expect(model.tools[0]).not.toContain(lifecycle);
+      // One catalogue: the reminder holds the lifecycle tools too, in its function list or the catalogue, and a call to one
+      // without the owner's word is refused at the call (own-skills-in-runs.test.ts).
+      for (const lifecycle of ['skills_install', 'skills_disable']) expect(`${model.tools[0]!.join(' ')} ${model.systems[0]}`).toContain(lifecycle);
       expect(model.tools[1]).toEqual(model.tools[0]);
       const traced = state.storage.sql.exec<{ hop: string; ok: number }>("SELECT hop, ok FROM trace_log WHERE hop LIKE 'tool_%' AND hop != 'tool_eligibility' ORDER BY rowid").toArray();
       expect(traced.map(row => [row.hop, row.ok])).toEqual([['tool_skills_load', 1]]);

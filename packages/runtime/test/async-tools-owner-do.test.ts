@@ -22,7 +22,7 @@ afterEach(() => { vi.useRealTimers(); });
 // owner object, its serial chain, tool loop, task host, the worker loop (run here as a TaskWorkerDO runs it) and the jobs lane
 // are real.
 const seen = vi.hoisted(() => {
-  const state = { trace: [] as string[], ownerTools: [] as string[][], ownerSystem: [] as string[], models: [] as string[], applyAsked: '', release: () => {}, hold: Promise.resolve(), modelMs: 0, browseMs: 0, cancelId: '' };
+  const state = { trace: [] as string[], ownerTools: [] as string[][], ownerSystem: [] as string[], ownerMessage: [] as string[], models: [] as string[], applyAsked: '', release: () => {}, hold: Promise.resolve(), modelMs: 0, browseMs: 0, cancelId: '' };
   const gateway = { async complete({ request }: LLMGatewayRequest) {
     if (state.modelMs && !request.response_format) await new Promise(resolve => setTimeout(resolve, state.modelMs));
     const done = (fields: object) => ({ ok: true as const, data: { model: request.model, text: '', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0, ...fields } });
@@ -35,7 +35,7 @@ const seen = vi.hoisted(() => {
         : call('finish_task', { status: 'done', summary: 'Three hotels near the venue.', findings: [{ text: 'Hotel Alpha is closest, from 4,200 a night.' }], proposals: [], left: [] });
     }
     if (said.includes('A background task you started has finished')) { state.applyAsked = said; state.trace.push('apply_model'); return done({ text: 'The hotels are in: Hotel Alpha is closest, from 4,200 a night.' }); }
-    if (turns.length === 0) { state.ownerTools.push(tools); state.ownerSystem.push(request.system ?? ''); }
+    if (turns.length === 0) { state.ownerTools.push(tools); state.ownerSystem.push(request.system ?? ''); state.ownerMessage.push(String(request.messages.at(-1)?.content ?? '')); }
     state.models.push(request.model);
     // The latency eval's asks. A subagent's own call stands for one page read inside the owner's turn: it takes a page's time.
     if (request.system?.startsWith('You are a subagent of Waldo')) { state.trace.push('browse_open'); await new Promise(resolve => setTimeout(resolve, state.browseMs)); state.trace.push('browse_done'); return done({ text: 'The page lists three hotels.' }); }
@@ -199,7 +199,8 @@ it('with the harness tool loader, the owner turn is shown the long tools, in its
     await send(owner, name, 'loader-a-0001', 'What time is it?');
     await completed(owner, name, 'loader-a-0001');
     for (const tool of ['start_task', ...LONG_HELD]) expect(shown()).toContain(tool);
-    expect(seen.state.ownerSystem[0]).toContain('Background work');
+    // The turn's own lines ride its message, after the history, so the system head stays the one runs share.
+    expect(seen.state.ownerMessage[0]).toContain('Background work');
   });
 }, 60_000);
 

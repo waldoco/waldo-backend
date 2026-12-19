@@ -10,13 +10,14 @@ import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
 
 const SKILL = CURATED_SKILLS.find(skill => skill.name === 'day-brief')!;
 const REPLY = 'Three meetings today; the board prep at 11 matters most.';
-const model = vi.hoisted(() => ({ systems: [] as string[], tools: [] as string[][], step: 0 }));
+const model = vi.hoisted(() => ({ systems: [] as string[], inputs: [] as string[], tools: [] as string[][], step: 0 }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete({ request }: LLMGatewayRequest) {
     const done = (text: string, tool_calls?: Array<{ call_id: string; name: string; arguments: string }>) => ({ ok: true as const, data: { model: request.model, text, ...(tool_calls ? { tool_calls } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (request.response_format) return done('{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}');
     model.systems.push(request.system ?? '');
+    model.inputs.push(JSON.stringify(request.messages));
     model.tools.push((request.tools ?? []).map(tool => tool.name));
     return model.step++ === 0 ? done('', [{ call_id: 'load', name: 'skills_load', arguments: JSON.stringify({ name: SKILL.name, version: SKILL.version }) }]) : done(REPLY);
   } };
@@ -54,7 +55,7 @@ it('a WhatsApp turn loads a reviewed skill unprompted, keeps its tools and appro
       expect(model.systems[0]).toContain(`- ${SKILL.name}@${SKILL.version}: ${SKILL.trigger_condition}`);
       expect(model.systems[0]).not.toContain(SKILL.body_markdown);
       expect(model.systems[1]).toContain(SKILL.body_markdown);
-      expect(model.systems[0]).toContain('Approval delivery: text_callback');
+      expect(model.inputs[0]).toContain('Approval delivery: text_callback');
       expect(model.tools[0]).toContain('skills_load');
       expect(model.tools[1]).toEqual(model.tools[0]);
       const traced = state.storage.sql.exec<{ hop: string; ok: number }>("SELECT hop, ok FROM trace_log WHERE hop LIKE 'tool_%' AND hop != 'tool_eligibility' ORDER BY rowid").toArray();

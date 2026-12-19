@@ -18,6 +18,8 @@ export type OwnerSkillCapability = Readonly<{
 }>;
 const LOAD_DESCRIPTION='Load an enabled skill from the reviewed index for this turn; load each one the work needs. Its instructions join your next step; it grants no tools.';
 const WRITE_DESCRIPTION="Write or revise one of your own skills: a how-to in words for something you will do again for this owner (how they like travel booked, how to read their week). The same name revises it and every version is kept; a skill the owner edited takes your revision as a proposal they accept or drop. Load it later with skills_load.";
+const LIST_DESCRIPTION='Discover reviewed built-in skill metadata and enabled versions. Instructions are loaded separately with skills_load; metadata grants no tools or permission.';
+const lifecycleDescription=(action:'install'|'disable')=>`Explicit owner lifecycle command only: /skills ${action} <catalog-name>@<version>. Use the exact reviewed name and enabled version shown in skills_list; for install, use an available catalog version. Does not accept uploaded skills or grant capabilities.`;
 const OWN_INDEX_LEAD='Your own skills (how-tos you or the owner wrote for this owner; load one with skills_load by its name and version, add or revise one with write_skill):';
 // A skill Waldo or the owner wrote loads by name when the reviewed catalogue has none of that name. Its words come back as the
 // result, never as reviewed instructions, and one Waldo wrote after reading someone else's words is marked as theirs.
@@ -51,10 +53,10 @@ export function createScopedCuratedSkillCapability(sql:SqlStorage, turn:CuratedS
   const result=scope.commit(work);await turn.assertCurrent();return result;
  };
  const handlers:DispatchToolOptions<ToolDispatcherContext>['handlers']=[
-  {name:'skills_list',description:'Discover reviewed built-in skill metadata and enabled versions. Instructions are loaded separately with skills_load; metadata grants no tools or permission.',schema:skillsListArgsSchema,trigger_allowlist:allow('skills_list'),autonomy_gated:false,
+  {name:'skills_list',description:LIST_DESCRIPTION,schema:skillsListArgsSchema,trigger_allowlist:allow('skills_list'),autonomy_gated:false,
    handle:async(_:unknown,ctx:ToolDispatcherContext)=>checked(ctx,()=>({ok:true,source_taint:null,data:book.list()}))},
   ...(['install','disable','load'] as const).map(action=>({name:`skills_${action}` as ToolName,
-   description:action==='load'?LOAD_DESCRIPTION:`Explicit owner lifecycle command only: /skills ${action} <catalog-name>@<version>. Use the exact reviewed name and enabled version shown in skills_list; for install, use an available catalog version. Does not accept uploaded skills or grant capabilities.`,
+   description:action==='load'?LOAD_DESCRIPTION:lifecycleDescription(action),
    schema:skillsVersionArgsSchema,trigger_allowlist:allow(`skills_${action}` as ToolName),autonomy_gated:action!=='load',mutates_state:true as const,
    // Selecting an already enabled reviewed procedure grants no tools or lifecycle authority.
    // External data may inform that choice; original owner/run and exact catalog checks remain.
@@ -75,20 +77,27 @@ const skillIndex=(book:CuratedOwnerSkills)=>['Reviewed skills (metadata only). E
 const procedureCapability=(book:CuratedOwnerSkills,own:OwnerSkills,turn:CuratedSkillTurn,handlers:OwnerSkillCapability['handlers']):OwnerSkillCapability=>Object.freeze({handlers,metadata:()=>`${skillIndex(book)}\n\n${OWN_INDEX_LEAD}\n${own.index()}`,
  prompt:async(canaries:readonly string[])=>book.prompt(turn,canaries),
  assertProcedureCurrent:async(expected:string,canaries:readonly string[])=>{if(await book.prompt(turn,canaries)!==expected)throw new Error('Selected skill is no longer current.');}});
-// A machine turn (a reminder, a card, a brief, an update, a task) runs outside an owner run scope, so its book can only
-// select a procedure: skills_load, checked against the job's owner, turn and currentness. Lifecycle commands stay with the
-// owner's own words, and a job over outside text may load too, because a procedure carries no tool.
+// A machine turn (a reminder, a card, a brief, an update, a task) runs outside an owner run scope. It holds the same skill
+// tools as the owner's chat, so both share one tool list; the lifecycle commands take the owner's own words, so dispatch
+// refuses them in a run no owner message started (run-authority). A job over outside text may load, because a procedure
+// carries no tool.
 export function createJobSkillCapability(sql:SqlStorage, turn:CuratedSkillTurn):OwnerSkillCapability {
  const book=new CuratedOwnerSkills(sql,turn.owner,undefined,turn.custodyKey ?? turn.owner,turn.catalog);
  const own=ownerSkills(sql,Date.now);
- const load={name:'skills_load' as const,description:LOAD_DESCRIPTION,schema:skillsVersionArgsSchema,
-  trigger_allowlist:triggerTypeSchema.options.filter(trigger=>TOOL_PERMISSIONS[trigger].includes('skills_load')),autonomy_gated:false,mutates_state:true as const,
-  handle:async(args:SkillsVersionArgs,ctx:ToolDispatcherContext):Promise<ToolResult<unknown>>=>{
-   await turn.assertCurrent();
-   if(ctx.authenticatedUserId!==turn.owner || ctx.turnId!==turn.turnId || ctx.trigger!==turn.trigger || (ctx.toolArgSourceTaint!==null && ctx.toolArgSourceTaint!=='external'))
-    return {ok:false,code:'rejected',error:'Skill invocation authority is unavailable.'};
-   const result=(!inCatalog(book,args.name)?ownLoad(own,args.name):null)??book.load(args.name,args.version,turn);await turn.assertCurrent();return result;
-  }};
+ const allow=(name:ToolName)=>triggerTypeSchema.options.filter(trigger=>TOOL_PERMISSIONS[trigger].includes(name));
+ const checked=async(ctx:ToolDispatcherContext,work:()=>ToolResult<unknown>):Promise<ToolResult<unknown>>=>{
+  await turn.assertCurrent();
+  if(ctx.authenticatedUserId!==turn.owner || ctx.turnId!==turn.turnId || ctx.trigger!==turn.trigger || (ctx.toolArgSourceTaint!==null && ctx.toolArgSourceTaint!=='external'))
+   return {ok:false,code:'rejected',error:'Skill invocation authority is unavailable.'};
+  const result=work();await turn.assertCurrent();return result;
+ };
+ const list={name:'skills_list' as const,description:LIST_DESCRIPTION,schema:skillsListArgsSchema,trigger_allowlist:allow('skills_list'),autonomy_gated:false,
+  handle:async(_:unknown,ctx:ToolDispatcherContext)=>checked(ctx,()=>({ok:true,source_taint:null,data:book.list()}))};
+ const lifecycle=(['install','disable'] as const).map(action=>({name:`skills_${action}` as ToolName,description:lifecycleDescription(action),schema:skillsVersionArgsSchema,
+  trigger_allowlist:allow(`skills_${action}` as ToolName),autonomy_gated:true,mutates_state:true as const,
+  handle:async(args:SkillsVersionArgs,ctx:ToolDispatcherContext)=>checked(ctx,()=>book[action](args.name,args.version,turn))}));
+ const load={name:'skills_load' as const,description:LOAD_DESCRIPTION,schema:skillsVersionArgsSchema,trigger_allowlist:allow('skills_load'),autonomy_gated:false,mutates_state:true as const,
+  handle:async(args:SkillsVersionArgs,ctx:ToolDispatcherContext)=>checked(ctx,()=>(!inCatalog(book,args.name)?ownLoad(own,args.name):null)??book.load(args.name,args.version,turn))};
  const write={name:'write_skill' as const,description:WRITE_DESCRIPTION,schema:writeSkillArgsSchema,
   trigger_allowlist:triggerTypeSchema.options.filter(trigger=>TOOL_PERMISSIONS[trigger].includes('write_skill')),autonomy_gated:false,mutates_state:true as const,
   handle:async(args:WriteSkillArgs,ctx:ToolDispatcherContext):Promise<ToolResult<unknown>>=>{
@@ -96,5 +105,5 @@ export function createJobSkillCapability(sql:SqlStorage, turn:CuratedSkillTurn):
    if(ctx.authenticatedUserId!==turn.owner || ctx.turnId!==turn.turnId || ctx.trigger!==turn.trigger)return {ok:false,code:'rejected',error:'Skill invocation authority is unavailable.'};
    const result=writeOwn(own,args,ctx);await turn.assertCurrent();return result;
   }};
- return procedureCapability(book,own,turn,[load,write]);
+ return procedureCapability(book,own,turn,[list,...lifecycle,load,write]);
 }
