@@ -19,6 +19,6 @@ describe('fence review: the note pass respects health-processing consent', () =>
       healthMemory: () => false,
     } as never);
     expect(systems.length).toBeGreaterThan(0);
-    expect(systems.join('\n')).not.toMatch(/body and mind|body, mind|their capacity, body/i);
+    expect(systems.join('\n')).not.toMatch(/body and mind|body, mind|their capacity, body|illness|health frame/i);
   });
 });
