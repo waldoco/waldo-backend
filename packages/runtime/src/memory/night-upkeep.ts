@@ -33,15 +33,15 @@ export type NightUpkeepDeps = Readonly<{
   // Onboarding's follow-up worker reads its own brief (onboarding/follow-ups.ts).
   setupBrief?(row: Pick<JobRow, 'brief_json'>): string;
   // The night's questions for the owner go to the open-questions file while memory files are on.
-  openQuestions?(questions: readonly OpenQuestion[]): void;
+  openQuestions?(questions: readonly OpenQuestion[], outside: boolean): void;
 }>;
 
 export const nightUpkeep = (deps: NightUpkeepDeps) => {
   const held = () => heldTopicsOf(deps.memory), visible = () => barrierMemory(deps.memory, held), heldText = () => holdsIn(held());
   // A question that carries a topic a forget still holds is not kept. (fence: forget)
-  const openQuestions = deps.openQuestions && ((questions: readonly OpenQuestion[]) => {
+  const openQuestions = deps.openQuestions && ((questions: readonly OpenQuestion[], outside: boolean) => {
     const kept = questions.filter(each => !heldText()(`${each.question} ${each.why}`));
-    if (kept.length) deps.openQuestions!(kept);
+    if (kept.length) deps.openQuestions!(kept, outside);
   });
   const woke = async (made: MachineEnqueued | Readonly<{ code: string }>) => { if (made.code === 'enqueued' && 'job' in made) await deps.wake(made.job.due_at ?? deps.now()); };
   const failed = (trace: string, hop: string) => (error: unknown) => deps.log({ trace, hop, ms: 0, ok: false, error: String(error) });

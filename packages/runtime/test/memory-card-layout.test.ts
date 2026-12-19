@@ -102,8 +102,8 @@ describe('line edits through memory_files', () => {
 describe('open questions from the reviews', () => {
   it('land as lines in the open-questions file with their why, after what is there', () => inObject('card-open-questions', sql => {
     const files = memoryFiles(sql);
-    expect(addOpenQuestions(files, [{ question: 'Does coffee after 2 keep you up?', why: 'two late nights followed afternoon coffee' }], 2000, 'nightly review', T0)).toMatchObject({ ok: true });
-    expect(addOpenQuestions(files, [{ question: 'Is Sunday your rest day?', why: 'no workouts on three Sundays' }], 2000, 'weekly review', T0 + 1)).toMatchObject({ ok: true });
+    expect(addOpenQuestions(files, [{ question: 'Does coffee after 2 keep you up?', why: 'two late nights followed afternoon coffee' }], false, 2000, 'nightly review', T0)).toMatchObject({ ok: true });
+    expect(addOpenQuestions(files, [{ question: 'Is Sunday your rest day?', why: 'no workouts on three Sundays' }], true, 2000, 'weekly review', T0 + 1)).toMatchObject({ ok: true });
     expect(files.read(OPEN_QUESTIONS_FILE).lines.map(line => line.text)).toEqual([
       'Does coffee after 2 keep you up? (why: two late nights followed afternoon coffee)',
       'Is Sunday your rest day? (why: no workouts on three Sundays)',

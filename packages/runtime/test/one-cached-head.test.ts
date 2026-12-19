@@ -107,7 +107,7 @@ type Step = Readonly<{ label: string; kind: 'chat' | 'run'; calls: number; read:
 describe('one cached head for the owner\'s chat and the runs Waldo starts', { timeout: 180_000 }, () => {
   it('a run reads the chat\'s prefix and a chat turn reads what a run kept warm; each writes only its own tail', async () => {
     const steps: Step[] = [];
-    let profileRewrite = 0;
+    let profileRewrite = 0, nowRewrite = 0;
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(NAME)), async (instance, state) => {
       const poolAlarm = vi.spyOn(instance as Owner, 'alarm').mockResolvedValue(undefined);
       claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
@@ -175,7 +175,16 @@ describe('one cached head for the owner\'s chat and the runs Waldo starts', { ti
         await saysInApp(owner, state, 'Move the gym to 7 tomorrow.');
         profileRewrite = step('chat after a profile write', 'chat', await feed()).write;
 
-        console.log(`ONE_CACHED_HEAD ${JSON.stringify({ historyMessages: (runBody.messages as unknown[]).length, steps, profileRewrite })}`);
+        // What is on the owner's mind changes between two chat turns: it rides the newest message, after the history.
+        vi.setSystemTime(start + 27 * 60_000);
+        const now = files.read('owner/now.md');
+        expect(writeAsWaldo(files, { name: 'owner/now.md', read_revision: now.revision, content: 'Board deck on Thursday; the dentist Friday.',
+          reason: 'cache measure', run_id: null, at: Date.now(), budgetTokens: 10_000, outside: false })).toMatchObject({ ok: true });
+        vi.setSystemTime(start + 29 * 60_000);
+        await saysInApp(owner, state, 'What is left this week?');
+        nowRewrite = step('chat after a now write', 'chat', await feed()).write;
+
+        console.log(`ONE_CACHED_HEAD ${JSON.stringify({ historyMessages: (runBody.messages as unknown[]).length, steps, profileRewrite, nowRewrite })}`);
       } finally { await state.storage.deleteAlarm(); poolAlarm.mockRestore(); }
     });
     const [, chatA, run2, chatB, run3] = steps as [Step, Step, Step, Step, Step];
@@ -190,5 +199,6 @@ describe('one cached head for the owner\'s chat and the runs Waldo starts', { ti
     expect(run3.read).toBeGreaterThan(90_000);
     // A card change between two turns rides the newest message; the top and the history after it are read back, not rewritten.
     expect(profileRewrite).toBeLessThan(10_000);
+    expect(nowRewrite).toBeLessThan(10_000);
   });
 });

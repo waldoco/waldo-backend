@@ -175,6 +175,6 @@ export const ownerMemoryFiles = (sql: SqlStorage, store: ClaimStore, notes: () =
     },
     handler: memoryFilesHandler({ files, budgets: () => memoryFileBudgets(MODEL_CONTEXT_SPECS[chatModel()]), now: Date.now }),
     // What the nightly and weekly reviews propose to ask the owner, kept for the brain to ask when one fits.
-    openQuestions: (questions: readonly OpenQuestion[]) => addOpenQuestions(files, questions, memoryFileBudgets(MODEL_CONTEXT_SPECS[chatModel()]).topic, 'a review proposed it', Date.now()),
+    openQuestions: (questions: readonly OpenQuestion[], outside: boolean) => addOpenQuestions(files, questions, outside, memoryFileBudgets(MODEL_CONTEXT_SPECS[chatModel()]).topic, 'a review proposed it', Date.now()),
   };
 };

@@ -55,11 +55,12 @@ const topicLines = (files: MemoryFiles): string[] => {
 // What a review worker proposes to learn about the owner, kept by the brain as one line per question with its why, for the
 // brain to ask when one fits. A write the file cannot take (over its budget) is returned, not forced.
 export type OpenQuestion = Readonly<{ question: string; why: string }>;
-export const addOpenQuestions = (files: MemoryFiles, questions: readonly OpenQuestion[], budgetTokens: number, reason: string, at: number) => {
+// outside: the worker read someone else's words (mail, pages), so its lines are marked outside like any such write.
+export const addOpenQuestions = (files: MemoryFiles, questions: readonly OpenQuestion[], outside: boolean, budgetTokens: number, reason: string, at: number) => {
   seedStandingFiles(files, at);
   const current = files.read(OPEN_QUESTIONS_FILE);
   const content = [...current.lines.map(line => line.text), ...questions.map(each => `${each.question} (why: ${each.why})`)].join('\n');
-  return writeAsWaldo(files, { name: OPEN_QUESTIONS_FILE, read_revision: current.revision, content, reason, run_id: null, at, budgetTokens, outside: false });
+  return writeAsWaldo(files, { name: OPEN_QUESTIONS_FILE, read_revision: current.revision, content, reason, run_id: null, at, budgetTokens, outside });
 };
 
 export const memoryIndexText = (files: MemoryFiles): string => ['<index>', ...PLACES, ...topicLines(files), '</index>'].join('\n');

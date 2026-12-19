@@ -79,7 +79,7 @@ export type WeeklyReviewApplierDeps = Readonly<{
   // The proposals the brain refused, on the job's own trace: op, entry id and reason, never the proposal's words.
   rejected(row: JobRow, rejections: readonly WeeklyReviewRejection[]): void;
   // Keeps the questions the review proposed for the owner (night-upkeep openQuestions); absent while memory files are off.
-  openQuestions?(questions: readonly OpenQuestion[]): void;
+  openQuestions?(questions: readonly OpenQuestion[], outside: boolean): void;
 }>;
 
 const FENCED_AREAS = ['body', 'mind'];
@@ -92,7 +92,8 @@ export const weeklyReviewApplier = (deps: WeeklyReviewApplierDeps): MachineHandl
       .flatMap(proposal => { const parsed = weeklyReviewProposalSchema.safeParse(proposal.args); return parsed.success ? [parsed.data] : []; });
     const rejections: WeeklyReviewRejection[] = [];
     deps.transaction(() => {
-      deps.openQuestions?.(openQuestionsOf(result.proposals));
+      // The review reads mail and other people's words, so what it proposes to ask is marked outside.
+      deps.openQuestions?.(openQuestionsOf(result.proposals), true);
       const { claims } = deps;
       const keepsHealth = claims.keepsHealth?.() !== false;
       const live = () => [...claims.claims(), ...claims.claims('promoted')];

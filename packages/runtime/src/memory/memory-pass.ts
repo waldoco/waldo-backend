@@ -100,7 +100,7 @@ export type MemoryPassApplierDeps = Readonly<{
   after(more: boolean): void;
   log(detail: string, refused: readonly number[]): void;
   // Keeps the questions the worker proposed (memory-files-context addOpenQuestions); absent while memory files are off.
-  openQuestions?(questions: readonly OpenQuestion[]): void;
+  openQuestions?(questions: readonly OpenQuestion[], outside: boolean): void;
 }>;
 
 export const memoryPassApplier = (deps: MemoryPassApplierDeps): MachineHandler => ({
@@ -127,8 +127,10 @@ export const memoryPassApplier = (deps: MemoryPassApplierDeps): MachineHandler =
         const raw = JSON.stringify(fenced(proposal as Ops, refuses));
         detail = applyClaimOps(deps.claims, deps.health() ? raw : withoutHealthClaims(raw), new Date(deps.now()).toISOString(), 'owner, the night\'s pass',
           undefined, consolidationSides(day), false, undefined, true, deps.validity);
-        deps.openQuestions?.(openQuestionsOf(result.proposals));
       }
+      // A question stands on its own: it is kept whether or not the claim operations came back valid. The pass reads the
+      // owner's own conversation, so its lines are Waldo's.
+      if (day.length) deps.openQuestions?.(openQuestionsOf(result.proposals), false);
       // The mark moves past the turns this job named, up to the first one withheld for a forget, which a later pass reads again. (fence: forget)
       const firstHeld = rows.findIndex(episode => held(episode.text));
       const last = (firstHeld < 0 ? rows : rows.slice(0, firstHeld)).at(-1)?.at;
