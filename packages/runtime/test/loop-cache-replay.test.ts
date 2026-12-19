@@ -143,15 +143,18 @@ describe('back-to-back loop runs on the prompt cache', () => {
     expect(first.read).toBe(0);
     for (const warm of [second, third]) {
       expect(warm.read).toBeGreaterThan(0);
-      // Goals, the life model and how a run ends hold still between runs: they sit inside what the hour marker keeps.
-      expect(warm.hourPrefix).toContain('Ship the synthetic milestone 0');
-      expect(warm.hourPrefix).toContain('synthetic spot 0');
-      expect(warm.hourPrefix).toContain('End the run with end_run');
-      // The skill index reaches the runs Waldo starts too, and no empty recall section claims memory did not run.
+      // The skill index reaches the runs Waldo starts too, inside what the hour marker keeps, and no empty recall section claims
+      // memory did not run.
       expect(warm.hourPrefix).toContain('Your own skills');
       expect(warm.whole).not.toContain('<memory-context>');
-      // The run's own moment does not.
-      expect(warm.hourPrefix).not.toContain('This run: Look in on the morning');
+      // Goals, the life model and how a run ends ride the run's own message, after the history, so the system head stays the
+      // owner's chat's; the run's own moment is there too, outside what the hour marker keeps.
+      expect(warm.whole).toContain('synthetic spot 0');
+      for (const own of ['Goals:', 'End the run with end_run']) {
+        expect(warm.hourPrefix).not.toContain(own);
+        expect(warm.whole).toContain(own);
+      }
+      expect(warm.hourPrefix).not.toContain('Look in on the morning');
     }
   });
 });

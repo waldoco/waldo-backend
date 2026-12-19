@@ -133,11 +133,13 @@ describe('through the owner responder', () => {
   const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, latency_ms: 1 };
   const setup = () => {
     const offered: string[][] = [];
+    const results: string[] = [];
     const logs: TurnLogEntry[] = [];
     const gateway: LLMGatewayAdapter = { complete: async (input) => {
       const base = { ...usage, model: input.request.model };
       const names = (input.request.tools ?? []).map((tool) => tool.name);
       offered.push(names);
+      for (const turn of input.request.tool_turns ?? []) results.push(`${turn.call.name} ${JSON.stringify(turn)}`);
       const ended = input.request.tool_turns?.some((turn) => turn.call.name === 'end_run');
       if (names.includes('end_run') && !ended) return { ok: true, data: { ...base, text: '', tool_calls: [{ call_id: 'e1', name: 'end_run', arguments: JSON.stringify({ outcome: 'nothing_to_send', reason: 'already handled' }) }] } };
       return { ok: true, data: { ...base, text: 'Morning.' } };
@@ -145,7 +147,7 @@ describe('through the owner responder', () => {
     const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture-openai' }];
     args[3] = (entry) => logs.push(entry);
     args[5] = [read, endRunHandler] as never; args[10] = gateway;
-    return { responder: createOwnerResponder(...args), offered, logs };
+    return { responder: createOwnerResponder(...args), offered, results, logs };
   };
   const time = async <T,>(_hop: string, work: () => Promise<T>) => work();
 
@@ -157,11 +159,13 @@ describe('through the owner responder', () => {
     expect(logs.filter((entry) => entry.hop === 'run_end')).toEqual([expect.objectContaining({ code: 'nothing_to_send', detail: 'already handled', ok: true })]);
   });
 
-  it('the owner\'s own chat turn is never offered end_run, and its reply is logged as replied', async () => {
-    const { responder, offered, logs } = setup();
+  // One catalogue: the chat turn holds end_run like every run, and a call to it there is refused at the call.
+  it('the owner\'s own chat turn cannot end itself with end_run: the call is refused, and its reply is logged as replied', async () => {
+    const { responder, offered, results, logs } = setup();
     const reply = await responder.respond(ownerTyped({ traceId: 'owner-1', conversationRef: 'telegram-1', surface: 'telegram', text: 'morning', memoryWrites: false }), time);
     expect(reply).toBe('Morning.');
-    expect(offered.flat()).not.toContain('end_run');
+    expect(offered[0]).toContain('end_run');
+    expect(results.find((result) => result.startsWith('end_run '))).toContain('not_in_chat');
     expect(logs.filter((entry) => entry.hop === 'run_end')).toEqual([expect.objectContaining({ code: 'replied' })]);
   });
 });

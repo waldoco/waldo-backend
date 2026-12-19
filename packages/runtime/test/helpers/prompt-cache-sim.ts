@@ -30,12 +30,19 @@ const blocksOf = (body: Record<string, unknown>): Block[] => {
   const system = body.system as string | unknown[] | undefined;
   if (typeof system === 'string') raw.push({ type: 'text', text: system });
   else for (const block of system ?? []) raw.push(block);
-  for (const message of (body.messages as Array<{ role: string; content: string | unknown[] }> | undefined) ?? []) {
+  const firstMessage = raw.length;
+  for (const message of (body.messages as Array<{ role: string; content: string | unknown[]; output_config?: unknown }> | undefined) ?? []) {
+    // An effort-only system message is part of the prefix it sits in, though it holds no block.
+    if (message.output_config !== undefined) raw.push({ role: message.role, output_config: message.output_config });
     if (typeof message.content === 'string') raw.push({ role: message.role, type: 'text', text: message.content });
     else for (const block of message.content) raw.push({ role: message.role, ...(block as object) });
   }
-  let state: [number, number] = [0x811c9dc5, 0x2c9277b5];
+  // Caches are per model, and a top-level effort or thinking change loses the messages tier (the caching guide's invalidation
+  // hierarchy), so both are part of every message block's key.
+  let state: [number, number] = step([0x811c9dc5, 0x2c9277b5], String(body.model ?? ''));
+  const settings = JSON.stringify({ effort: (body.output_config as { effort?: unknown } | undefined)?.effort ?? null, thinking: body.thinking ?? null });
   return raw.map((block, index) => {
+    if (index === firstMessage) state = step(state, settings);
     const { cache_control: control, ...bare } = block as { cache_control?: { ttl?: string } };
     const text = JSON.stringify(bare);
     state = step(state, text);

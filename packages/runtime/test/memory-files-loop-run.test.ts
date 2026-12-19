@@ -51,7 +51,7 @@ describe('the memory files in a loop run', () => {
     expect(first.indexOf('<profile revision="1"')).toBeGreaterThanOrEqual(0);
     expect(first.indexOf('<profile revision="1"')).toBeLessThan(first.indexOf('Now: '));
     expect(first).toContain('Training for a half marathon in December.');
-    expect(first).toContain('- people/priya-nair.md (revision 1): Priya Nair, co-founder');
+    expect(first).toContain('- people/priya-nair.md: Priya Nair, co-founder');
     expect(first).not.toContain('Your notes:');
   }));
 

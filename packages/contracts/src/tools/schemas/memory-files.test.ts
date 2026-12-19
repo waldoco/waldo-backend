@@ -36,6 +36,25 @@ describe('memory_files tool contract', () => {
     expect(ok({ command: 'retire', path: 'notes', read_revision: 4, reason: 'r' })).toBe(false);
   });
 
+  it('str_replace and insert edit lines of a file at the revision read, each with what it needs', () => {
+    const replace = { command: 'str_replace', path: 'profile', read_revision: 3, old_str: 'Runs on Sundays.', new_str: 'Runs on Saturdays.', reason: 'moved' };
+    const insert = { command: 'insert', path: 'people/sam-okafor.md', read_revision: 1, insert_line: 0, insert_text: 'Coach since May.', reason: 'new' };
+    expect(ok(replace)).toBe(true);
+    expect(ok({ ...replace, new_str: '' })).toBe(true);
+    expect(ok(insert)).toBe(true);
+    for (const drop of ['path', 'read_revision', 'old_str', 'new_str', 'reason']) {
+      const { [drop]: _gone, ...rest } = replace as Record<string, unknown>;
+      expect(ok(rest), drop).toBe(false);
+    }
+    for (const drop of ['path', 'read_revision', 'insert_line', 'insert_text', 'reason']) {
+      const { [drop]: _gone, ...rest } = insert as Record<string, unknown>;
+      expect(ok(rest), drop).toBe(false);
+    }
+    expect(ok({ ...replace, old_str: '' })).toBe(false);
+    expect(ok({ ...insert, insert_line: -1 })).toBe(false);
+    expect(ok({ ...insert, insert_text: '' })).toBe(false);
+  });
+
   it('a file and the index read back with their shape', () => {
     const file = { path: 'people/priya-nair.md', revision: 2, lines: [{ text: 'Co-founder.', by: 'waldo', outside: false }], summary: 'Priya, co-founder', retired: false, written_by: 'waldo', reason: 'r', at: null, budget_tokens: 4278, tokens: 3 };
     expect(memoryFileViewSchema.parse(file)).toEqual(file);

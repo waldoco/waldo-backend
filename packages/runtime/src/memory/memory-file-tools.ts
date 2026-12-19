@@ -1,12 +1,13 @@
 import { MODEL_CONTEXT_SPECS, memoryFilesArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ModelName, type WaldoNotes, type MemoryFilesArgs, type MemoryFileView, type MemoryIndexView, type ToolHandler, type ToolName, type ToolResult } from '@waldo/contracts';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { ground, type ClaimStore } from './claims';
-import { memoryFilesSection, memoryFileText, seedMemoryFiles } from './memory-files-context';
-import { budgetOf, isCoreFile, linesOf, MEMORY_FILE_NAMES, memoryFileBudgets, memoryFiles, tokensOf, writeAsWaldo, type MemoryFile, type MemoryFileBudgets, type MemoryFiles } from './memory-files';
+import { addOpenQuestions, memoryCardText, memoryFileText, memoryIndexText, memoryNowText, memoryTopText, seedMemoryFiles, seedStandingFiles, type OpenQuestion } from './memory-files-context';
+import { budgetOf, editedContent, isCoreFile, linesOf, MEMORY_FILE_NAMES, memoryFileBudgets, memoryFiles, tokensOf, writeAsWaldo, type MemoryFile, type MemoryFileBudgets, type MemoryFiles } from './memory-files';
+import { historyEpoch, memoryTop } from './memory-top';
 import { seedKnowTheOwnerFile } from '../onboarding/know-the-owner';
 
 // The brain's one tool over Waldo's memory files, modelled on Anthropic's memory tool: view (the index, or a file at any
-// revision), write, create, rename and retire, each with its own checks. Task workers are not given it: a worker proposes a
+// revision), a line edit (str_replace, insert), write, create, rename and retire, each with its own checks. Task workers are not given it: a worker proposes a
 // change in its result and the brain writes it once. Every refusal says what to do next.
 export type MemoryFileDeps = Readonly<{
   files: MemoryFiles;
@@ -100,6 +101,21 @@ export const memoryFilesHandler = (deps: MemoryFileDeps) => {
     }
   };
 
+  // A line edit makes the whole file it leaves and writes it, so it keeps every check a whole-file write has: the revision
+  // read, the owner's lines, the outside mark and the budget.
+  const lineEdit = async (args: MemoryFilesArgs, ctx: ToolDispatcherContext | undefined): Promise<ToolResult<Done>> => {
+    const path = args.path!, current = deps.files.read(path);
+    if (!isCoreFile(path) && (current.revision === 0 || current.retired)) return rejected(`There is no topic file ${path} in use. View the index for the files there are, or create it.`);
+    if (args.read_revision !== current.revision) return write({ ...args, content: '' }, ctx, false);
+    const edit = editedContent(current, args.command === 'str_replace'
+      ? { command: 'str_replace', old_str: args.old_str!, new_str: args.new_str! } : { command: 'insert', insert_line: args.insert_line!, insert_text: args.insert_text! });
+    if (edit.ok) return write({ ...args, content: edit.content }, ctx, false);
+    const why = edit.code === 'not_found' ? `That text is not in ${path}.`
+      : edit.code === 'not_unique' ? `That text occurs more than once in ${path}; take in more of its line so it occurs once.`
+        : `${path} has ${edit.lines} lines; insert after line 0 to ${edit.lines}.`;
+    return rejectedWith(`${why} The file as it is now:`, current, budget(path));
+  };
+
   const rename = (args: MemoryFilesArgs, ctx: ToolDispatcherContext | undefined): ToolResult<Done> => {
     const done = deps.files.rename({ from: args.path!, to: args.new_path!, read_revision: args.read_revision!, reason: args.reason!, run_id: ctx?.turnId ?? null, at: deps.now() });
     if (done.ok) return changed(done.file);
@@ -119,7 +135,7 @@ export const memoryFilesHandler = (deps: MemoryFileDeps) => {
 
   return {
     name: 'memory_files',
-    description: 'Your memory files: view the index or a file (any revision), write a whole file with the revision read, create, rename or retire a topic file such as people/<name>.md. Keep owner lines exactly. Synced health series stay in get_health.',
+    description: 'Your memory files: view the index or a file (any revision); str_replace or insert to change lines, or write a whole file, with the revision read; create, rename or retire a topic file such as people/<name>.md. Keep owner lines exactly. Synced health series stay in get_health.',
     schema: memoryFilesArgsSchema,
     trigger_allowlist: allowlist('memory_files'),
     autonomy_gated: false,
@@ -131,20 +147,34 @@ export const memoryFilesHandler = (deps: MemoryFileDeps) => {
         case 'create': return write(args, ctx, true);
         case 'rename': return rename(args, ctx);
         case 'retire': return retire(args, ctx);
+        case 'str_replace': case 'insert': return lineEdit(args, ctx);
       }
     },
   } satisfies ToolHandler<MemoryFilesArgs, unknown, ToolDispatcherContext>;
 };
 
-// One owner's memory files as the owner object wires them: the section every turn and run sees (seeded once from the pinned
-// blocks and the notes page, then Waldo's own), and the one memory_files handler, which the compaction flush also uses.
+// What a request shows of the memory files: the top (the shared memory instructions, the card and the index) above the
+// history, and the tail (what is on the owner's mind now, and any change to the card or index since the top was set) at the
+// end of the newest message.
+export type MemoryShown = Readonly<{ top: string; tail: string }>;
+
+// One owner's memory files as the owner object wires them: what each request shows (seeded once from the pinned blocks and the
+// notes page, then Waldo's own), and the one memory_files handler, which the compaction flush also uses. Given the history's
+// history, the top holds as it was while that history stands (memory-top.ts), and what changed since rides the newest message;
+// with none, it is current.
 export const ownerMemoryFiles = (sql: SqlStorage, store: ClaimStore, notes: () => WaldoNotes, chatModel: () => ModelName) => {
-  const files = memoryFiles(sql);
+  const files = memoryFiles(sql), held = memoryTop(sql);
   return {
-    section: (model: ModelName): string => {
-      seedMemoryFiles(files, store, notes(), Date.now()); seedKnowTheOwnerFile(files, Date.now());
-      return memoryFilesSection(files, memoryFileBudgets(MODEL_CONTEXT_SPECS[model]));
+    section: (model: ModelName, history?: Parameters<typeof historyEpoch>[1]): MemoryShown => {
+      const at = Date.now();
+      seedMemoryFiles(files, store, notes(), at); seedKnowTheOwnerFile(files, at); seedStandingFiles(files, at);
+      const budgets = memoryFileBudgets(MODEL_CONTEXT_SPECS[model]);
+      const current = { card: memoryCardText(files, budgets), index: memoryIndexText(files) };
+      const shown = history === undefined ? { ...current, changed: '' } : held(current, historyEpoch(model, history), at);
+      return { top: memoryTopText(shown.card, shown.index), tail: [memoryNowText(files, budgets), shown.changed].filter(Boolean).join('\n\n') };
     },
     handler: memoryFilesHandler({ files, budgets: () => memoryFileBudgets(MODEL_CONTEXT_SPECS[chatModel()]), now: Date.now }),
+    // What the nightly and weekly reviews propose to ask the owner, kept for the brain to ask when one fits.
+    openQuestions: (questions: readonly OpenQuestion[], outside: boolean) => addOpenQuestions(files, questions, outside, memoryFileBudgets(MODEL_CONTEXT_SPECS[chatModel()]).topic, 'a review proposed it', Date.now()),
   };
 };
