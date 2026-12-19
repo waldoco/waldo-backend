@@ -173,7 +173,7 @@ export type RunSpend = Readonly<{ calls: number; model: string; input: number; c
   cache_write: number; cache_write_1h: number; max_input: number; first: Readonly<{ input: number; cached: number; cache_write: number }> }>;
 export type RunEndReport = Readonly<{ reason: string; why?: string; tools: readonly string[]; spend?: RunSpend; inward?: readonly string[]; chosen?: EndRunArgs }>;
 // This owner's spend so far this month and the ceiling it is held to, read once when a turn starts.
-type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; runTimeline?: RunTimeline; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; inventory?: OwnerContextIntegration['inventory']; pendingFacts?: OwnerContextIntegration['pendingFacts']; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName) => string; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
+type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; runTimeline?: RunTimeline; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; inventory?: OwnerContextIntegration['inventory']; pendingFacts?: OwnerContextIntegration['pendingFacts']; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName, history?: readonly Readonly<{ role: string; content: string }>[]) => Readonly<{ top: string; tail: string }>; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
 
 // Which scoped responder each owner field reaches. A scoped responder is built per run scope: the owner's own message
 // ('chat'), a Waldo-started run as the admitted owner ('job'), or a compaction pass over one chain ('compaction'). Every
@@ -847,13 +847,13 @@ export const createOwnerResponder = (
             taskContext: { kind: 'text', origin: 'code', text: raw?.taskContext ?? '' },
             inventory: { kind: 'text', origin: 'code', text: raw?.inventory ?? '' },
             turns: { kind: 'turns', turns },
-          }, held, forgetBarrierMode);
+          }, held, forgetBarrierMode), memoryShown = privateOwner?.memoryFiles?.(model, cut.history.slice(0, -1));
           const instructions = {
             behavior: ownerHeadPrompt(turnHandlers.map((handler) => handler.name), { toolSearch: harnessLoader ? 'harness' : providerSearch, direct: backgroundDirect })
               + `\n\n${CHAT_SAFETY_INSTRUCTION}`,
             skillCatalog: skillMetadata, orders: cut.orders, reasons: reasons?.instructions,
             procedure: skillPrompt || undefined,
-            memoryFiles: privateOwner?.memoryFiles?.(model),
+            memoryFiles: memoryShown?.top,
           };
           const rebuilt = (): Readonly<{ prompt: TurnPrompt; suffix: FrozenSuffix }> => {
             const suffix = (cut.inventory ? `\n\n${cut.inventory}` : '')
@@ -873,7 +873,7 @@ export const createOwnerResponder = (
                 // REASONS stages no tool results of its own, so it says there are none; point at the ones the owner turn carries.
                 toolResultsNote: reasons !== undefined && cut.earlier ? "Earlier turns' tool results follow as external data on this message, not in the recent-tool-results section." : undefined,
                 health: healthPrompt ? `${SHARED_HEALTH_LABEL}\n${healthPrompt}` : undefined,
-                ownerProfile: ownerProfileLine, taskContext: cut.taskContext, connections,
+                ownerProfile: ownerProfileLine, memoryNow: memoryShown?.tail, taskContext: cut.taskContext, connections,
               },
               ...(memory ? { memory: cut.memory } : {}),
               loops: cut.loops,
@@ -1235,7 +1235,7 @@ export const createOwnerResponder = (
       }
       traceId = trace; await compactIfDue(typeof chain === 'string' ? chain : chain.conversationRef);
     },
-    notePass: (input, scope) => runNotePass(input, { handler: privateOwner?.memoryFilesTool, files: privateOwner?.memoryFiles?.(roleModel) ?? '', log,
+    notePass: (input, scope) => runNotePass(input, { handler: privateOwner?.memoryFilesTool, files: privateOwner?.memoryFiles?.(roleModel), log,
       ctx: { ...safety, turnId: input.trace, runScope: scope, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
       step: (system, messages, tools, turns) => complete(input.trace, 'memory_note', system, messages, undefined, undefined, tools, turns, roleModel, scope) }),
     async respond(turn, time) {

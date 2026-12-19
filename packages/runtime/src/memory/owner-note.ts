@@ -1,5 +1,6 @@
 import type { ConversationModelMessage, EndRunArgs, LLMTool, LLMToolTurn } from '@waldo/contracts';
 import type { NotePassInput } from './note-pass-input';
+import { NOW_FILE } from './memory-files-context';
 export type { NotePassInput };
 import type { RoundInput } from '../conversation/tool-rounds';
 import { HEALTH_READ_TOOLS } from '../tools/loaded';
@@ -10,16 +11,17 @@ import type { ToolLoopStep } from '../conversation/tool-loop';
 import { ClosedRunError } from '../channels/run-effect-scope';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
 
-// What Waldo knows of the owner is its profile memory file, which every run sees. Each run Waldo starts ends with this pass:
-// the model reads what the run was shown and did, with memory_files as its only tool, and brings the profile up to date on
-// its own judgment, or leaves it as it is. A chat turn reaches it through the chat fact its exchange becomes, which the next
-// run reads. The pass is the files' one writer here as everywhere (memory-file-tools.ts); how close a person is stays on
-// their People entry, which the run sets with remember.
+// What Waldo knows of the owner lives in its memory files: the card (the profile file) at the top of every request, and the
+// now file at the end of each message. Each run Waldo starts ends with this pass: the model reads what the run was shown and
+// did, with memory_files as its only tool, and brings the now file up to date on its own judgment, touching the card only when
+// something lasting changed, so the top of every request stays the same bytes. A chat turn reaches it through the chat fact
+// its exchange becomes, which the next run reads. The pass is the files' one writer here as everywhere (memory-file-tools.ts);
+// how close a person is stays on their People entry, which the run sets with remember.
 export const OWNER_NOTE_PASS = [
-  'This run has ended. Bring your profile file up to date with what the run showed you about the owner, so every later run starts from it.',
-  'The profile is what you know of the owner: what is on their mind now (open threads, what they are waiting on, what they care about this week); the people who matter to them and why (how close each one is lives on their People entry, not here); their standing preferences, each written as the rule you follow, with every correction they made kept as one ("you should have told me about X" becomes how to treat X from now on; "you sent it without showing me" becomes "show me anything I did not ask you to send before it goes to anyone else"); and their capacity, body and mind, against their load, work and life: what you know and what you do not know yet.',
+  `This run has ended. Bring ${NOW_FILE} up to date with what the run showed you about the owner, so every later message starts from it: what is on their mind now (open threads, what they are waiting on, what they care about this week) and any temporary state (travel, illness, a heavy week), with when each began.`,
+  'Your card (the profile file) is what lasts: who they are, their standing preferences, each written as the rule you follow, with every correction they made kept as one ("you should have told me about X" becomes how to treat X from now on), their goals and the experiment now running, their health frame and their inner circle. Change it only when this run showed something lasting; most runs leave it as it is.',
   'Your job is to keep their capacity matched to their load. What you do not know yet is what you ask them about when it fits, saying why it helps you read them better.',
-  'Write profile whole with memory_files, passing its revision and why. Keep owner lines exactly, drop what has passed, and write nothing if this run changed nothing in it.',
+  'Use memory_files: str_replace or insert for a line, or write a file whole, passing its revision and why. Keep owner lines exactly, drop what has passed, and write nothing if this run changed nothing.',
 ].join('\n\n');
 
 
@@ -49,13 +51,14 @@ export const notePassMessages = (files: string, input: NotePassInput): readonly 
 // a pass that fails leaves the profile as it was and logs its code, and the run it follows has already settled.
 export const runNotePass = async (input: NotePassInput, deps: Readonly<{
   handler: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] | undefined;
-  files: string;
+  // The memory files as they stand now: the card and index, then the now file.
+  files?: Readonly<{ top: string; tail: string }>;
   ctx: ToolDispatcherContext;
   step: (system: string, messages: readonly ConversationModelMessage[], tools: readonly LLMTool[] | undefined, turns: readonly LLMToolTurn[]) => ReturnType<ToolLoopStep>;
   log: (entry: TurnLogEntry) => void;
 }>): Promise<void> => {
   if (!deps.handler) return;
-  const started = Date.now(), messages = notePassMessages(deps.files, input);
+  const started = Date.now(), messages = notePassMessages(deps.files ? [deps.files.top, deps.files.tail].filter(Boolean).join('\n\n') : '', input);
   try {
     await flushToMemoryFiles({ handler: deps.handler, outside: input.outside, ctx: deps.ctx, step: (tools, turns) => deps.step(OWNER_NOTE_PASS, messages, tools, turns) });
     deps.log({ trace: input.trace, hop: 'owner_note', ms: Date.now() - started, ok: true });

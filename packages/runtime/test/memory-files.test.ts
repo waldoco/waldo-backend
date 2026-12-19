@@ -72,12 +72,12 @@ describe('memory files: storage', () => {
     expect(files.read('notes').lines).toHaveLength(60);
   }));
 
-  it('budgets come from the active model\'s window: 2% of what is usable, split profile 30, notes 25, constellation 25, health 20', () => {
+  it('the card is about 2K tokens on every model; the files read on demand take their share of the active model\'s window', () => {
     const spec = MODEL_CONTEXT_SPECS[ANTHROPIC_CLAUDE_SONNET_5_5_MODEL];
     const budgets = memoryFileBudgets(spec);
     const total = Math.floor((spec.context_window_tokens - spec.output_reserve_tokens - spec.safety_margin_tokens) * 0.02);
-    expect(budgets.profile + budgets.notes + budgets.constellation + budgets.health).toBeLessThanOrEqual(total);
-    expect(budgets.profile).toBe(Math.floor(total * 0.3));
+    for (const other of Object.values(MODEL_CONTEXT_SPECS)) expect(memoryFileBudgets(other).profile).toBe(2_000);
+    expect(budgets.notes + budgets.constellation + budgets.health).toBeLessThanOrEqual(total);
     expect(budgets.health).toBe(Math.floor(total * 0.2));
     expect(total).toBeGreaterThan(15_000);
     // A topic file, read when needed, gets half a percent of what is usable.

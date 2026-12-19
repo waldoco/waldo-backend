@@ -39,7 +39,9 @@ describe('MEMORY_FILES wired into the owner\'s turns and runs', () => {
     const turn = last();
     expect(turn.system).toContain(MEMORY_FILES_LEAD);
     expect(turn.system).toContain('Prefers aisle seats on short flights');
-    expect(turn.system).toContain('Watching: the lease reply.');
+    // The notes are read on demand: the index names them, the card is the only file at the top.
+    expect(turn.system).not.toContain('Watching: the lease reply.');
+    expect(turn.system).toContain('- notes: your working notes');
     // The pinned blocks are not also sent: the files take their place.
     expect(JSON.stringify(turn.messages)).not.toContain('Prefers aisle seats on short flights');
     // The handler is in the turn's catalogue, reached with find_tools and use_tool like any tool beyond the core list.
@@ -48,11 +50,12 @@ describe('MEMORY_FILES wired into the owner\'s turns and runs', () => {
     await owner.prompt('job-1', 'owner', 'Check the loops.', timer, 'app', ['memory_files']);
     expect(last().system).toContain('Prefers aisle seats on short flights');
 
-    const notes = /<notes revision="(\d+)"/.exec(turn.system!)![1]!;
-    const wrote = await files.handler.handle({ command: 'write', path: 'notes', read_revision: Number(notes), content: 'Watching: the lease reply.\nPune trip next week.', reason: 'trip planned' }, { turnId: 'mf-1' } as never);
+    const card = /<profile revision="(\d+)"/.exec(turn.system!)![1]!;
+    const wrote = await files.handler.handle({ command: 'insert', path: 'profile', read_revision: Number(card), insert_line: 0, insert_text: 'Pune trip next week.', reason: 'trip planned' }, { turnId: 'mf-1' } as never);
     expect(wrote).toMatchObject({ ok: true });
     await owner.respond(ownerTyped({ traceId: 'mf-2', conversationRef: 'owner', surface: 'app', text: 'thanks' }), timer);
-    expect(last().system).toContain('Pune trip next week.');
+    // The card at the top stays as this conversation began; the write rides the newest message as a change.
+    expect(JSON.stringify(last().messages)).toContain('+ Pune trip next week.');
   }));
 
   it('without the switch the turn has no memory files section', () => inOwner(async () => {
