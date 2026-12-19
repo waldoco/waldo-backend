@@ -3,12 +3,13 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import type { ToolResult } from '@waldo/contracts';
-import { createJobSkillCapability } from '../src/skills/curated-host';
+import { buildSessionState, type ToolResult } from '@waldo/contracts';
 import { ownerSkills } from '../src/skills/owner-skills';
 import { autonomyGateCheckHook, recordNeedsOwnerCard, TAINT_FLAG_REFUSED_REASON, taintedCallRefused } from '../src/hooks/registry';
 import { TOOL_RECORDS } from '../src/tools/records';
-import type { ToolDispatcherContext } from '../src/tools/dispatcher';
+import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
+import { ownerRunFacts } from '../src/tools/run-authority';
+import { createJobSkillCapability } from '../src/skills/curated-host';
 
 const OWNER = 'owner-own-skills';
 let sequence = 0;
@@ -74,6 +75,19 @@ describe('Waldo\'s own skills in runs', () => {
       const refused = await call(run(sql, 'turn-1'), 'write_skill', TRAVEL, ctx('turn-1', { flaggedMalicious: () => true }));
       expect(refused).toMatchObject({ ok: false, code: 'rejected' });
       expect(ownerSkills(sql, Date.now).load('book-their-travel')).toBeNull();
+    });
+  });
+
+  it('a run holds the same skill tools as chat, and an install or disable with no owner word in it is refused at the call', async () => {
+    await inObject(async (sql) => {
+      const capability = run(sql, 'turn-1');
+      expect(capability.handlers.map((handler) => handler.name)).toEqual(['skills_list', 'skills_install', 'skills_disable', 'skills_load', 'write_skill']);
+      const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
+      const runTools = ownerRunFacts({ ownerTurn: false, chat: false, jobRun: true, runScope: true, asyncTools: true, probeSuppressesMemory: false });
+      for (const name of ['skills_install', 'skills_disable'] as const) {
+        expect(await dispatchTool({ id: `call-${name}`, name, args: { name: 'document-email-preparation', version: 1 } }, { ...ctx('turn-1'), runTools, canaryTokens: CANARIES, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: 1 }), hasApproval: () => true, sourceTaint: null, sanitise: (text: string) => text } as never, { handlers: capability.handlers }))
+          .toMatchObject({ ok: false, error_code: 'needs_owner_word' });
+      }
     });
   });
 

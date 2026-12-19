@@ -174,8 +174,8 @@ export const TOOL_RECORDS: Readonly<Record<ToolName, ToolRecord>> = {
   skills_list: { brain: 'skills', scope: 'allow', concurrent: true, probe: 'keep', long: false, claim: null, replay: read() },
   // claim: loading selects ephemeral catalog metadata; it does not certify instruction admission.
   write_skill: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_written', tainted: { refused: 'flagged', reason: 'a skill steers every later run that loads it, so a run that flagged a stranger\'s content as trying to steer Waldo writes none' }, replay: unknown(NOT_INSPECTED) },
-  skills_install: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_enabled', replay: unknown(NOT_INSPECTED) },
-  skills_disable: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_disabled', replay: unknown(NOT_INSPECTED) },
+  skills_install: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, ownerWord: true, claim: 'skill_enabled', replay: unknown(NOT_INSPECTED) },
+  skills_disable: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, ownerWord: true, claim: 'skill_disabled', replay: unknown(NOT_INSPECTED) },
   // core: a skill fits a turn the owner never shaped for it, so the model must be able to load one without a search first.
   skills_load: { brain: 'core', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_selected', tainted: { exempt: 'instructions_only', reason: 'it selects reviewed instructions for this turn and grants no tool; each effect those instructions describe still meets its own gate' }, replay: unknown(NOT_INSPECTED) },
   // claim: verified against each handler (mutates_state, and the result says what happened). Proposals are labelled as

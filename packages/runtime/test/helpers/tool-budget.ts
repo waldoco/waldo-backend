@@ -8,4 +8,7 @@
 // Health revision 24 names every number WHOOP gives in get_health (19 reads) and its 8 stored kinds in query_health: 70 more.
 // One catalogue for every owner: browse_page and read_mcp_tool are core in every round, configured or not (a call where they
 // are not set up is refused), so every owner's round is the same bytes and shares one cache: 780 more, measured.
-export const TOOL_DEFINITION_BUDGET_TOKENS = 6_300 + 163 + 400 + 100 + 133 + 70 + 780;
+// One head for the owner's chat and the runs Waldo starts: the chat holds the runs' end_run, search_episodes and close_loop
+// (refused where they do not apply), so both read one cached prefix: 9,188 on OpenAI's wire, measured, and the ceiling rises
+// to about 3% above it.
+export const TOOL_DEFINITION_BUDGET_TOKENS = 6_300 + 163 + 400 + 100 + 133 + 70 + 780 + 1_520;

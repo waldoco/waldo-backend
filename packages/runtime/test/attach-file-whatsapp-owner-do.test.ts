@@ -96,7 +96,8 @@ it('a WhatsApp owner asks for a file: the reply goes out, then the file as a doc
   await whatsappOwner('attach-file-whatsapp-e2e', 0, ({ graph, attachEffects }) => {
     // The round that read the written file's result and called attach_file.
     const turn = model.requests.find(request => Array.isArray(request.input) && request.input.some(item => item.type === 'function_call_output' && item.call_id === 'write'));
-    expect(turn?.instructions).toContain('Attachment sending: available');
+    // The surface's presentation rides the owner's message, after the history; the instructions are the head every run shares.
+    expect(JSON.stringify(turn?.input)).toContain('Attachment sending: available');
     expect(graph).toEqual([
       { type: 'text', text: expect.stringMatching(/^Here is the plan; the file follows\./) },
       { type: 'upload', upload: { type: 'text/plain', filename: 'plan.txt', size: 'Plan for Friday\n'.length } },

@@ -4,6 +4,7 @@ import { buildSessionState, TOOL_PERMISSIONS, skillsVersionArgsSchema, skillsLis
 import { createScopedCuratedSkillCapability } from '../src/skills/curated-host';
 import { CURATED_SKILLS, CuratedOwnerSkills } from '../src/skills/curated-owner';
 import { dispatchTool } from '../src/tools/dispatcher';
+import { ownerRunFacts } from '../src/tools/run-authority';
 import { sanitise } from '../src/scribe/sanitiser';
 const canaries=['0123456789abcdef','fedcba9876543210','0011223344556677'];
 it('strict schemas, registry ACL and taint gate cover every lifecycle entry',async()=>{
@@ -16,7 +17,7 @@ it('strict schemas, registry ACL and taint gate cover every lifecycle entry',asy
   const cap=createScopedCuratedSkillCapability(state.storage.sql,turn,scope);
   for(const handler of cap.handlers)expect(handlerAllowlistMatchesAcl(handler.name,handler.trigger_allowlist)).toBe(true);
   expect(TOOL_PERMISSIONS.brief).not.toContain('skills_install');expect(TOOL_PERMISSIONS.brief).not.toContain('skills_disable');
-  const ctx={authenticatedUserId:'owner',turnId:'turn',runScope:scope,trigger:'user_message' as const,canaryTokens:canaries,session:buildSessionState({trigger:'user_message',canary_tokens:canaries,started_at:1}),hasApproval:()=>true,sourceTaint:null,toolArgSourceTaint:null,sanitise};
+  const ctx={authenticatedUserId:'owner',turnId:'turn',runScope:scope,runTools:ownerRunFacts({ownerTurn:true,chat:true,jobRun:false,runScope:true,asyncTools:false,probeSuppressesMemory:false}),trigger:'user_message' as const,canaryTokens:canaries,session:buildSessionState({trigger:'user_message',canary_tokens:canaries,started_at:1}),hasApproval:()=>true,sourceTaint:null,toolArgSourceTaint:null,sanitise};
   const call=(name:'skills_install'|'skills_load',overrides={})=>dispatchTool({id:'call',name,args:{name:'document-email-preparation',version:1}},{...ctx,...overrides},{handlers:cap.handlers});
   expect(await call('skills_install',{toolArgSourceTaint:'external'})).toMatchObject({ok:false});
   expect(await call('skills_install',{authenticatedUserId:'other'})).toMatchObject({ok:false});

@@ -8,7 +8,7 @@ import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { CHAT_SAFETY_INSTRUCTION } from '../src/conversation/safety-flag';
 import { claimStore } from '../src/memory/claims';
-import { messagingSystemPrompt, OWNER_TEXT_LEAD } from '../src/prompt/messaging-behavior';
+import { OWNER_TEXT_LEAD, ownerHeadPrompt } from '../src/prompt/messaging-behavior';
 import { ownerTyped } from './helpers/owner-typed';
 
 const time = async <T,>(_hop: string, work: () => Promise<T>) => work();
@@ -80,7 +80,7 @@ it('keeps tools, system prompt and history byte-identical from one owner turn to
   // Tools lead the cached prefix, then the system prompt: one byte string each across every round of every turn.
   expect(new Set(sent.map(({ request }) => JSON.stringify(request.tools))).size).toBe(1);
   expect(new Set(sent.map(({ request }) => request.system)).size).toBe(1);
-  expect(sent[0]!.request.system!.startsWith(messagingSystemPrompt(handlers.map((handler) => handler.name)))).toBe(true);
+  expect(sent[0]!.request.system!.startsWith(ownerHeadPrompt(handlers.map((handler) => handler.name)))).toBe(true);
   expect(sent[0]!.request.system).toContain('Keep mornings free of calls');
   for (let index = 1; index < sent.length; index += 1) expect(changed(sent[0]!.sections, sent[index]!.sections)).toEqual([]);
 
@@ -117,7 +117,7 @@ it('keeps tools, system prompt and history byte-identical from one owner turn to
 it('a standing order the owner changes between turns moves the system prompt from the orders section on, and nothing earlier', async () => {
   const { sent, handlers } = await threeTurns('orders', (turn) => turn < 2 ? '' : ORDERS);
   // The behaviour text ends with the crisis instruction on every owner turn (a fence, not a switch).
-  const behavior = `${messagingSystemPrompt(handlers.map((handler) => handler.name))}\n\n${CHAT_SAFETY_INSTRUCTION}`;
+  const behavior = `${ownerHeadPrompt(handlers.map((handler) => handler.name))}\n\n${CHAT_SAFETY_INSTRUCTION}`;
   const [before, after] = [sent[0]!.request.system!, sent[2]!.request.system!];
   expect(before).toBe(behavior);
   expect(after.startsWith(`${behavior}\n\n${OWNER_TEXT_LEAD}\n\n${ORDERS}`)).toBe(true);

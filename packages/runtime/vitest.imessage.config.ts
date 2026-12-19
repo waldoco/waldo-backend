@@ -6,7 +6,7 @@ import { nightZone } from './test/helpers/night-zone';
 // here. Runtime traffic in these tests is in-isolate: signed RPCs go to an in-memory fixture model,
 // the model is a scripted OpenAI mock and the host is simulated.
 export default defineConfig({
-  test: { include: ['test/imessage-bridge-store.test.ts', 'test/imessage-bridge-do.test.ts', 'test/imessage-e2e.test.ts', 'test/imessage-final-outbox.test.ts', 'test/imessage-shared.test.ts', 'test/imessage-console-dashboard.test.ts', 'test/imessage-reactions.test.ts', 'test/imessage-tapbacks-unit.test.ts', 'test/imessage-replies.test.ts', 'test/imessage-skills.test.ts', 'test/imessage-second-message.test.ts', 'test/imessage-compaction.test.ts'], fileParallelism: false },
+  test: { include: ['test/imessage-bridge-store.test.ts', 'test/imessage-bridge-do.test.ts', 'test/imessage-e2e.test.ts', 'test/imessage-final-outbox.test.ts', 'test/imessage-shared.test.ts', 'test/imessage-console-dashboard.test.ts', 'test/imessage-reactions.test.ts', 'test/imessage-tapbacks-unit.test.ts', 'test/imessage-replies.test.ts', 'test/imessage-skills.test.ts', 'test/imessage-second-message.test.ts', 'test/imessage-compaction.test.ts', 'test/imessage-owner-chain.test.ts'], fileParallelism: false },
   plugins: [cloudflareTest({
     // The full Worker, whose Durable Object instances these tests reach into; wrangler's main is the lazy deployed entry.
     main: './src/index.ts',

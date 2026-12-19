@@ -11,7 +11,7 @@ import { ownerMessageAdmission } from '../src/identity/owner-message-admission';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { claimStore, type ClaimStore } from '../src/memory/claims';
 import { memoryHandlers } from '../src/tools/live/memory';
-import { messagingSystemPrompt, VOICE_VERSION, type SurfacePresentation } from '../src/prompt/messaging-behavior';
+import { messagingSystemPrompt, ownerHeadPrompt, VOICE_VERSION, type SurfacePresentation } from '../src/prompt/messaging-behavior';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { TURN_CONTEXT_HEADER } from '../src/prompt/turn-prompt';
 import { ownerTyped } from './helpers/owner-typed';
@@ -80,9 +80,10 @@ describe.each([
       await turn(2, 'and remind me about it');
 
       expect(calls).toHaveLength(8);
-      // One system prompt for every round of both turns, and it is the stable behaviour text with nothing per-turn in it.
+      // One system prompt for every round of both turns, and it is the owner's head, the same on every surface and in the runs
+      // Waldo starts, with nothing per-turn in it.
       expect(new Set(calls.map((entry) => entry.system)).size).toBe(1);
-      expect(calls[0]!.system.startsWith(messagingSystemPrompt(handlers.map((handler) => handler.name), surfacePresentation))).toBe(true);
+      expect(calls[0]!.system.startsWith(ownerHeadPrompt(handlers.map((handler) => handler.name)))).toBe(true);
       expect(calls[0]!.system).not.toMatch(/local time:|Prefers aisle seats|Check the visa appointment/);
 
       // The per-turn facts ride the owner's message, built once per turn: an open loop recorded in round one changes no

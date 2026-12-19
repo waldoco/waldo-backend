@@ -15,6 +15,7 @@ import { memoryPassApplier, startMemoryPass } from './memory-pass';
 import { memorySourcesApplier, startMemorySources } from './memory-sources';
 import { memoryBriefFor } from './worker-brief';
 import { startWeeklyReview } from './weekly-review';
+import type { OpenQuestion } from './memory-files-context';
 
 type Kv = Pick<SyncKvStorage, 'get' | 'put'>;
 type UpkeepLog = (entry: Readonly<{ trace: string; hop: string; ms: number; ok: boolean; code?: string; detail?: string; error?: string }>) => void;
@@ -31,10 +32,17 @@ export type NightUpkeepDeps = Readonly<{
   flags: Readonly<{ validity: boolean; sources: boolean; people: boolean }>;
   // Onboarding's follow-up worker reads its own brief (onboarding/follow-ups.ts).
   setupBrief?(row: Pick<JobRow, 'brief_json'>): string;
+  // The night's questions for the owner go to the open-questions file while memory files are on.
+  openQuestions?(questions: readonly OpenQuestion[], outside: boolean): void;
 }>;
 
 export const nightUpkeep = (deps: NightUpkeepDeps) => {
   const held = () => heldTopicsOf(deps.memory), visible = () => barrierMemory(deps.memory, held), heldText = () => holdsIn(held());
+  // A question that carries a topic a forget still holds is not kept. (fence: forget)
+  const openQuestions = deps.openQuestions && ((questions: readonly OpenQuestion[], outside: boolean) => {
+    const kept = questions.filter(each => !heldText()(`${each.question} ${each.why}`));
+    if (kept.length) deps.openQuestions!(kept, outside);
+  });
   const woke = async (made: MachineEnqueued | Readonly<{ code: string }>) => { if (made.code === 'enqueued' && 'job' in made) await deps.wake(made.job.due_at ?? deps.now()); };
   const failed = (trace: string, hop: string) => (error: unknown) => deps.log({ trace, hop, ms: 0, ok: false, error: String(error) });
   const startJoin = async () => {
@@ -69,10 +77,11 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
     },
     brief: (text: string, row: Parameters<typeof memoryBriefFor>[2]) => memoryBriefFor({ claims: () => [...deps.memory.claims(), ...deps.memory.claims('promoted')], visible, setup: deps.setup,
       memoryPass: { episodes: deps.episodes, ...viewOf() }, memorySources: { inbox: deps.inbox, people: deps.flags.people, ...viewOf() }, ...(deps.setupBrief ? { setupFollowUps: deps.setupBrief } : {}) }, text, row),
+    openQuestions,
     appliers: {
       constellation_join: constellationJoinApplier({ visible, setup: deps.setup, now: deps.now, transaction: deps.transaction,
         joined: digest => deps.kv.put(CONSTELLATION_DIGEST_KEY, digest), log: detail => deps.log({ trace: 'memory:join', hop: 'constellation', ms: 0, ok: true, detail }) }),
-      memory_pass: memoryPassApplier({ claims: deps.memory, kv: deps.kv, episodes: deps.episodes, held: heldText, now: deps.now, transaction: deps.transaction, health: deps.health, validity: deps.flags.validity,
+      memory_pass: memoryPassApplier({ claims: deps.memory, kv: deps.kv, episodes: deps.episodes, held: heldText, now: deps.now, transaction: deps.transaction, health: deps.health, validity: deps.flags.validity, ...(openQuestions ? { openQuestions } : {}),
         after: more => { void (more ? startNight() : startSources()).catch(failed('memory:night', 'nightly_memory')); },
         log: (detail, refused) => deps.log({ trace: 'memory:night', hop: 'nightly_memory', ms: 0, ok: true, detail: `${detail}${refused.length ? ` refused${refused.length}` : ''}` }) }),
       memory_sources: memorySourcesApplier({ claims: deps.memory, kv: deps.kv, inbox: deps.inbox, held: heldText, timezone: deps.zone(), now: deps.now, transaction: deps.transaction,
