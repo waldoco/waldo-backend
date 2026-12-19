@@ -1,11 +1,12 @@
 import { z } from 'zod';
 
-// Waldo's memory files (ADR-0091, amended for topic files): four core files every run sees (profile, health in words,
-// constellation, notes), and topic files Waldo creates on its judgment (people/<name>.md, projects/<name>.md,
-// health/<thread>.md, or any other subject), listed by name and summary and read when needed. Every file is a list of lines
-// that carry who wrote them; a write names the revision it read. The host keeps every owner line, refuses a file past its
-// budget for Waldo to condense, and refuses a value the run read from the health plane. One tool, memory_files, with one
-// command per call; the content ceiling is a wire bound only, the budget comes from the model's own window.
+// Waldo's memory files (ADR-0091, amended for topic files and the card): four core files (profile, the card every run sees;
+// health in words, constellation and notes, read when needed), and topic files Waldo creates on its judgment
+// (people/<name>.md, projects/<name>.md, health/<thread>.md, or any other subject), listed in the index by name and summary.
+// Every file is a list of lines that carry who wrote them; a write names the revision it read. The host keeps every owner
+// line, refuses a file past its budget for Waldo to condense, and refuses a value the run read from the health plane. One
+// tool, memory_files, with one command per call, modelled on Anthropic's memory tool: a whole-file write, or a line edit
+// (str_replace, insert); the content ceiling is a wire bound only, the budget comes from the model's own window.
 export const MEMORY_FILE_NAMES = ['profile', 'health', 'constellation', 'notes'] as const;
 export const memoryFileNameSchema = z.enum(MEMORY_FILE_NAMES);
 export type MemoryFileName = z.infer<typeof memoryFileNameSchema>;
@@ -17,13 +18,14 @@ export const isMemoryTopicPath = (path: string): boolean => MEMORY_TOPIC_PATH.te
 export const MEMORY_FILE_CONTENT_MAX_CHARS = 40_000;
 export const MEMORY_SUMMARY_MAX_CHARS = 200;
 
-export const MEMORY_FILES_COMMANDS = ['view', 'write', 'create', 'rename', 'retire'] as const;
+export const MEMORY_FILES_COMMANDS = ['view', 'write', 'create', 'rename', 'retire', 'str_replace', 'insert'] as const;
 const required: Readonly<Record<(typeof MEMORY_FILES_COMMANDS)[number], readonly string[]>> = {
   view: [], write: ['path', 'read_revision', 'content', 'reason'], create: ['path', 'content', 'summary', 'reason'],
   rename: ['path', 'new_path', 'read_revision', 'reason'], retire: ['path', 'read_revision', 'reason'],
+  str_replace: ['path', 'read_revision', 'old_str', 'new_str', 'reason'], insert: ['path', 'read_revision', 'insert_line', 'insert_text', 'reason'],
 };
 export const memoryFilesArgsSchema = z.strictObject({
-  command: z.enum(MEMORY_FILES_COMMANDS).describe('view: the index, or one file (path), optionally at a past revision. write: a whole file. create: a new topic file. rename or retire: a topic file.'),
+  command: z.enum(MEMORY_FILES_COMMANDS).describe('view: the index, or one file (path), optionally at a past revision. str_replace: change one passage. insert: add lines after a line number. write: a whole file. create: a new topic file. rename or retire: a topic file.'),
   path: memoryFilePathSchema.optional().describe('profile, health, constellation, notes, or a topic file such as people/priya-nair.md.'),
   revision: z.int().min(1).optional().describe('view: a past revision of the file.'),
   page: z.int().min(1).optional().describe('view without path: a later page of the index.'),
@@ -31,6 +33,10 @@ export const memoryFilesArgsSchema = z.strictObject({
   content: z.string().max(MEMORY_FILE_CONTENT_MAX_CHARS).optional().describe('write, create: the whole file, one entry per line. Keep every owner line exactly.'),
   summary: z.string().trim().min(1).max(MEMORY_SUMMARY_MAX_CHARS).optional().describe('create, write: a topic file\'s one-line summary for the index.'),
   new_path: memoryTopicPathSchema.optional().describe('rename: the new topic path.'),
+  old_str: z.string().min(1).max(MEMORY_FILE_CONTENT_MAX_CHARS).optional().describe('str_replace: the exact text to change; it must occur once in the file.'),
+  new_str: z.string().max(MEMORY_FILE_CONTENT_MAX_CHARS).optional().describe('str_replace: what replaces it; empty removes it.'),
+  insert_line: z.int().min(0).optional().describe('insert: the line to add after, counting from 1; 0 puts it first.'),
+  insert_text: z.string().min(1).max(MEMORY_FILE_CONTENT_MAX_CHARS).optional().describe('insert: the lines to add.'),
   reason: z.string().trim().min(1).max(300).optional().describe('Why, in a few words.'),
   owner_lines: z.array(z.string().trim().min(1).max(500)).max(20).optional()
     .describe('write, create: lines the owner asked you to put in, word for word from their message in this turn.'),

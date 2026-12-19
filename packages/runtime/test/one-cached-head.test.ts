@@ -188,5 +188,7 @@ describe('one cached head for the owner\'s chat and the runs Waldo starts', { ti
     expect(run2.write).toBeLessThan(20_000);
     expect(chatB.read).toBeGreaterThan(90_000);
     expect(run3.read).toBeGreaterThan(90_000);
+    // A card change between two turns rides the newest message; the top and the history after it are read back, not rewritten.
+    expect(profileRewrite).toBeLessThan(10_000);
   });
 });

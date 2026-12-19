@@ -2,6 +2,7 @@ import { consolidationDay, consolidationSides, NIGHTLY_CHUNK_CHARS, NIGHTLY_THRO
 import type { JobBook, JobRow } from '../tasks/jobs';
 import { taskBrief } from '../tasks/jobs';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
+import type { OpenQuestion } from './memory-files-context';
 import { applyClaimOps, CLAIM_OPS_SCHEMA, NIGHTLY_MEMORY_INSTRUCTION, nightlyInput, RETIRE_RULES, withoutHealthClaims, type ClaimStore } from './claims';
 
 // The nightly memory pass, as a worker's job: what the day's conversation taught Waldo, read by a worker on the main model with
@@ -13,6 +14,12 @@ import { applyClaimOps, CLAIM_OPS_SCHEMA, NIGHTLY_MEMORY_INSTRUCTION, nightlyInp
 // entries and stronger newer ones are left alone. The mark moves past the turns only once they are applied; a turn withheld (fence: forget)
 // for a forget waits for the next pass.
 export const MEMORY_PASS_PROPOSAL = 'propose_claim_ops';
+// A question the day leaves that only the owner can answer, which the brain keeps in the open-questions file to ask when one fits.
+export const OPEN_QUESTION_PROPOSAL = 'propose_open_question';
+export const openQuestionsOf = (proposals: readonly Readonly<{ tool: string; args: unknown }>[]): OpenQuestion[] => proposals
+  .filter(each => each.tool === OPEN_QUESTION_PROPOSAL).map(each => each.args as Partial<OpenQuestion> | null)
+  .filter((each): each is OpenQuestion => typeof each?.question === 'string' && typeof each.why === 'string');
+export const OPEN_QUESTION_GOAL = `If what you read leaves something small worth learning about the owner (their body, mind, routine or people) that only they can answer, also propose it: one ${OPEN_QUESTION_PROPOSAL} proposal per question, args { question, why }. Waldo keeps it and asks when it fits.`;
 const DEADLINE_MS = 30 * 60_000;
 const MAX_ROUNDS = 20;
 const DAY_MS = 24 * 60 * 60_000;
@@ -47,7 +54,7 @@ export const startMemoryPass = (deps: MemoryPassStartDeps): MemoryPassStart => {
     return { code: 'skipped', turns: rows.length };
   }
   const goal = [...(deps.validity ? [NIGHTLY_MEMORY_INSTRUCTION, ...RETIRE_RULES] : [NIGHTLY_MEMORY_INSTRUCTION]),
-    'The day\'s conversation and Waldo\'s memory are in the memory section of this brief; read more of the memory with read_memory.'].join('\n');
+    'The day\'s conversation and Waldo\'s memory are in the memory section of this brief; read more of the memory with read_memory.', OPEN_QUESTION_GOAL].join('\n');
   const made = enqueueMachine(deps.book, {
     // The night is in the key: an apply that cannot move the mark (its first turn held for a forget) leaves the chunk where it
     // was, and the next night's pass must be a new job, not the settled one.
@@ -92,6 +99,8 @@ export type MemoryPassApplierDeps = Readonly<{
   // backlog is read (the caller starts the join).
   after(more: boolean): void;
   log(detail: string, refused: readonly number[]): void;
+  // Keeps the questions the worker proposed (memory-files-context addOpenQuestions); absent while memory files are off.
+  openQuestions?(questions: readonly OpenQuestion[]): void;
 }>;
 
 export const memoryPassApplier = (deps: MemoryPassApplierDeps): MachineHandler => ({
@@ -118,6 +127,7 @@ export const memoryPassApplier = (deps: MemoryPassApplierDeps): MachineHandler =
         const raw = JSON.stringify(fenced(proposal as Ops, refuses));
         detail = applyClaimOps(deps.claims, deps.health() ? raw : withoutHealthClaims(raw), new Date(deps.now()).toISOString(), 'owner, the night\'s pass',
           undefined, consolidationSides(day), false, undefined, true, deps.validity);
+        deps.openQuestions?.(openQuestionsOf(result.proposals));
       }
       // The mark moves past the turns this job named, up to the first one withheld for a forget, which a later pass reads again. (fence: forget)
       const firstHeld = rows.findIndex(episode => held(episode.text));

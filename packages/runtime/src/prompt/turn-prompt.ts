@@ -11,8 +11,8 @@ export type TurnInstructions = Readonly<{
   // The composer's fixed layers: owner identity, approach, tools, voice and safety.
   reasons?: string;
   procedure?: string;
-  // MEMORY_FILES: Waldo's memory files (memory/memory-files-context), after the shared behaviour and before the owner's own
-  // text, where the provider caches them on their own marker.
+  // MEMORY_FILES: the memory instructions, the card and the index (memory/memory-files-context), after the shared behaviour
+  // and before the owner's own text, where the provider caches them on their own marker.
   memoryFiles?: string;
 }>;
 
@@ -29,6 +29,8 @@ export type TurnFacts = Readonly<{
   toolResultsNote?: string;
   health?: string;
   ownerProfile?: string;
+  // MEMORY_FILES: what is on the owner's mind now, and any change to the card or index since the top was set.
+  memoryNow?: string;
   taskContext?: string;
   connections?: string;
 }>;
@@ -70,7 +72,7 @@ export function assembleTurnPrompt(input: Readonly<{
   const shared = [i.behavior, i.memoryFiles].filter(Boolean).join('\n\n');
   const head = [shared, ...(split ? [OWNER_TEXT_LEAD] : []), ...own].filter(Boolean).join('\n\n');
   const system = withOwnerSkillProcedures(head, i.procedure);
-  const context = (memory = '', loops = '') => [TURN_CONTEXT_HEADER, f.clock, f.behavior, f.today, f.ownerProfile, memory, f.reasons, f.toolResultsNote, f.health, loops, f.connections, f.taskContext]
+  const context = (memory = '', loops = '') => [TURN_CONTEXT_HEADER, f.clock, f.behavior, f.today, f.ownerProfile, f.memoryNow, memory, f.reasons, f.toolResultsNote, f.health, loops, f.connections, f.taskContext]
     .filter(Boolean).join('\n\n');
   const memory = input.memory?.(input.room(`${system}\n\n${context()}`)) ?? '';
   const loops = input.loops?.(Math.max(0, input.room(`${system}\n\n${context(memory)}`))) ?? '';
@@ -80,7 +82,7 @@ export function assembleTurnPrompt(input: Readonly<{
     turnContext: context(memory, loops),
     sections: { ...sized({ behavior: i.behavior, skill_catalog: i.skillCatalog, orders: i.orders, reasons: i.reasons }), ...(i.procedure ? { skill_procedures: bytes(system) - bytes(head) } : {}) },
     contextSections: sized({
-      clock: f.today ? `${f.clock}\n\n${f.today}` : f.clock, behavior: f.behavior, owner_profile: f.ownerProfile, memory, reasons: f.reasons, tool_results: f.toolResultsNote, health: f.health,
+      clock: f.today ? `${f.clock}\n\n${f.today}` : f.clock, behavior: f.behavior, owner_profile: f.ownerProfile, memory: [f.memoryNow, memory].filter(Boolean).join('\n\n'), reasons: f.reasons, tool_results: f.toolResultsNote, health: f.health,
       loops, connections: f.connections, task_context: f.taskContext,
     }),
   };

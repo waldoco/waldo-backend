@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { forgetMemoryFiles, memoryFiles, ownerEdit, writeAsWaldo } from '../src/memory/memory-files';
+import { historyEpoch, memoryTop } from '../src/memory/memory-top';
 
 // memory_files: Waldo's four files keep every revision, so a forget has to reach the history, not only the file the next
 // run reads. A forget strips every line that carries the topic from every revision, the owner's lines included (a forget
@@ -56,5 +57,16 @@ describe('a forget reaches every revision of the memory files', () => {
       expect(files.read('projects/launch.md', 1).lines.map(line => line.text)).toEqual(['Ship date 14 March.']);
       expect(files.read('projects/launch.md')).toMatchObject({ written_by: 'forget', summary: 'The spring launch' });
       expect(files.topics().map(file => file.name)).toEqual(['projects/launch.md']);
+    }));
+
+  it('drops the card and index held at the top of a conversation (memory_top), so no request shows the forgotten line again', () =>
+    runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('mf-forget-top')), async (_i, state) => {
+      const sql = state.storage.sql;
+      seed(sql);
+      const top = memoryTop(sql), epoch = historyEpoch('m', [{ role: 'user', content: 'Hi.' }]);
+      top({ card: 'Ann Varga: the landlord, writes about the lease.', index: '-' }, epoch, AT + 2);
+      forgetMemoryFiles(sql, ['Ann Varga'], AT + 3);
+      expect(sql.exec<{ card: string }>('SELECT card FROM memory_top').toArray()).toEqual([]);
+      expect(top({ card: 'The annual review is in March.', index: '-' }, epoch, AT + 4).card).toBe('The annual review is in March.');
     }));
 });

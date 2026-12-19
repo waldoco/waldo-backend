@@ -1,5 +1,6 @@
 import { BUDGET_CHARS_PER_TOKEN, MEMORY_FILE_NAMES, type MemoryFileName, type ModelContextSpec } from '@waldo/contracts';
 import { holdsIn } from './forget-guard';
+import { dropMemoryTop } from './memory-top';
 
 // Waldo's memory files (ADR-0091): four core files (what it knows about the owner, their health in words, the people around
 // them, its own working notes) and topic files it creates on its judgment (people/<name>.md, projects/<name>.md,
@@ -32,15 +33,19 @@ export const linesOf = (content: string): string[] => content.split('\n').map(li
 export const tokensOf = (lines: readonly MemoryLine[] | readonly string[]): number =>
   Math.ceil(lines.reduce((chars, line) => chars + (typeof line === 'string' ? line : line.text).length + 1, 0) / BUDGET_CHARS_PER_TOKEN);
 
-// The core files share 2% of the window the active model can actually use, split by how much each file tends to carry. A
-// topic file is read when needed, not on every run, and gets half a percent of its own.
+// The profile is the card every run sees, about a quarter of a percent of the window the active model can actually use
+// (about 2K tokens on a 1M window). The other core files and the topic files are read when needed: the three core files keep
+// their earlier shares of 2%, and a topic file gets half a percent of its own.
+// The card is the same size on every model: about 2K tokens, small enough to sit at the top of every request.
+const CARD_BUDGET_TOKENS = 2_000;
 const SHARE_OF_USABLE = 0.02;
 const TOPIC_SHARE_OF_USABLE = 0.005;
-const WEIGHTS: Readonly<Record<MemoryFileName, number>> = { profile: 0.3, notes: 0.25, constellation: 0.25, health: 0.2 };
+const WEIGHTS: Readonly<Record<Exclude<MemoryFileName, 'profile'>, number>> = { notes: 0.25, constellation: 0.25, health: 0.2 };
 export type MemoryFileBudgets = Readonly<Record<MemoryFileName | 'topic', number>>;
 export const memoryFileBudgets = (spec: ModelContextSpec): MemoryFileBudgets => {
   const usable = spec.context_window_tokens - spec.output_reserve_tokens - spec.safety_margin_tokens, total = Math.floor(usable * SHARE_OF_USABLE);
-  return { ...Object.fromEntries(MEMORY_FILE_NAMES.map(name => [name, Math.floor(total * WEIGHTS[name])])) as Record<MemoryFileName, number>, topic: Math.floor(usable * TOPIC_SHARE_OF_USABLE) };
+  return { profile: CARD_BUDGET_TOKENS, ...Object.fromEntries(Object.entries(WEIGHTS).map(([name, weight]) => [name, Math.floor(total * weight)])) as Record<Exclude<MemoryFileName, 'profile'>, number>,
+    topic: Math.floor(usable * TOPIC_SHARE_OF_USABLE) };
 };
 export const MEMORY_INDEX_PAGE = 50;
 export const budgetOf = (budgets: MemoryFileBudgets, name: string): number => (isCoreFile(name) ? budgets[name] : budgets.topic);
@@ -138,6 +143,23 @@ export const writeAsWaldo = (files: MemoryFiles, input: WaldoWrite): WaldoWritte
   });
 };
 
+// A line edit, as Anthropic's memory tool makes one, turned into the whole file it leaves, so it goes through writeAsWaldo with
+// every check a whole-file write has. str_replace changes one passage that occurs exactly once; insert adds lines after a line
+// number (0 puts them first).
+export type LineEdit = Readonly<{ command: 'str_replace'; old_str: string; new_str: string } | { command: 'insert'; insert_line: number; insert_text: string }>;
+export const editedContent = (file: MemoryFile, edit: LineEdit): Readonly<{ ok: true; content: string } | { ok: false; code: 'not_found' | 'not_unique' | 'past_end'; lines: number }> => {
+  const text = file.lines.map(line => line.text).join('\n');
+  if (edit.command === 'str_replace') {
+    const at = text.indexOf(edit.old_str);
+    if (at < 0) return { ok: false, code: 'not_found', lines: file.lines.length };
+    if (text.indexOf(edit.old_str, at + 1) >= 0) return { ok: false, code: 'not_unique', lines: file.lines.length };
+    return { ok: true, content: text.slice(0, at) + edit.new_str + text.slice(at + edit.old_str.length) };
+  }
+  if (edit.insert_line > file.lines.length) return { ok: false, code: 'past_end', lines: file.lines.length };
+  const lines = file.lines.map(line => line.text);
+  return { ok: true, content: [...lines.slice(0, edit.insert_line), edit.insert_text, ...lines.slice(edit.insert_line)].join('\n') };
+};
+
 // The owner's own edit from the app: a line they left as it was keeps its author and mark, and a line they wrote or changed is
 // theirs and never outside.
 // Their edit is never refused for size; the run shows the file whole and asks Waldo to condense its own lines.
@@ -153,11 +175,13 @@ export const ownerEdit = (files: MemoryFiles, input: Readonly<{ name: string; re
 // A forget reaches the history too: every line that carries a topic leaves every revision, the owner's lines included, and a
 // reason or summary that carries one is replaced. One 'forget' revision records that it happened without naming the topic. A
 // topic file whose path names what is forgotten (people/ann-varga.md for "Ann Varga") goes whole, every revision. Returns
-// what is still held, which is always none once the rewrite lands.
+// what is still held, which is always none once the rewrite lands. The card and index held at the top of the conversation
+// are dropped, so the next request shows the files as they are now.
 const FORGET_REASON = 'a forget removed lines';
 export const forgetMemoryFiles = (sql: Sql, texts: readonly string[], at: number): number => {
   const topics = [...new Set(texts.map(text => text.trim()).filter(Boolean))];
   if (!topics.length || !exists(sql)) return 0;
+  dropMemoryTop(sql);
   const carries = holdsIn(topics);
   const files = memoryFiles(sql);
   for (const name of files.names()) {

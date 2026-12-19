@@ -226,3 +226,22 @@ Rulings:
 13. **ADRs.** Four new ADRs replace most of the superseded set: one loop with facts and fences; one tool catalogue with authority checked per call; approvals and cards; the life model. The rest are marked superseded or amended. See `ADR_AUDIT_2026-11-30.md`. ADR-0008's per-trigger tool ACL is amended per B15.
 14. **Everything rated FIX in the sweep is fixed,** together with the items above: Drive reads, attachments, calendar descriptions, all mail tabs in chat reads, person matching by the People map, health reads over longer spans, files and tasks bounded by size or spend instead of counts, the keyword rules in the why trail, calendar titles and the browser, and the prompt's fixed counts (B10).
 15. **Forget is found by judgment, then confirmed.** When the owner asks Waldo to forget something, the model finds the candidates across every store (memory, notes, told-today, tool results, the life model, the constellation). It shows the owner what it will forget ("I'll forget these 4 notes"), and deletes on their yes. Exact text matching stays only as a fallback. Substring matching that over-deletes (CONTEXT_SWEEP N44) goes. Erase of everything stays unconditional.
+
+## Memory layout: a small card and index at the top, the rest read on demand (owner ruling, 19 December 2026; supersedes ruling 6 of 30 November where they conflict)
+
+The four core memory files no longer load whole on every request. The top of every request is fixed, in this order: the tools; the instructions every owner shares (every principle, including reading on demand); the owner's card and the index; the history; then the tail. Nothing that changes per run sits above the history.
+
+1. **The card (~2K tokens, always loaded)** is the profile file. It holds:
+   - who the owner is: name, role, the shape of their day, home zone and who they care for;
+   - standing preferences, as owner lines;
+   - their goals now, plus the current experiment and its pass mark;
+   - the health frame: their wearables and how far to trust each, baselines in words only, stated conditions, and medicines and limits, each dated, plus the week's capacity against its load;
+   - the inner circle, 5 to 10 names.
+
+   The vocabulary is Capacity, Load and Form. A card over its budget is shown whole, with a request to move content and condense; code never cuts it.
+2. **The index (~1K tokens)** has one line per place, saying what it holds and when to read it: the people map, the full health file, Waldo's working notes, the constellation, projects and open loops, topic files, `search_episodes`, live health readings, `told_today`, calendar and mail.
+3. **"Now"** is what is on the owner's mind plus any temporary state, kept in `owner/now.md`. It rides each run's or turn's own message, after the history. The note pass after a run writes it and changes the card only when something lasting changed.
+4. **Everything else is read on demand.** Content moves into the files the index names; nothing is dropped.
+5. **Changes are appended.** A change to the card or index after the history began is shown as a short note at the end of the newest message, after the owner's message or the run's opening text. It is folded into the top only when the history is rewritten anyway: a stepped cut, a compaction, or an expired cache.
+6. **`memory_files` gains `str_replace` and `insert` line edits** (as in Anthropic's memory tool). Whole-file writes stay. Owner-line protections and revision checks apply to every edit.
+7. **The nightly and weekly review workers may propose open questions.** These go to `owner/open-questions.md`, which the index lists. The brain asks one when it fits and says why. No code cap or gate.

@@ -19,21 +19,21 @@ const inOwner = <T,>(work: (state: DurableObjectState) => T | Promise<T>) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`mf-context-${seq += 1}`)), async (_i, state) => work(state));
 
 describe('the memory files section', () => {
-  it('shows each file whole, in order, with its revision and budget; owner and outside lines are marked', () => inOwner(state => {
+  it('shows the card whole, owner and outside lines marked, and only names the other files in the index', () => inOwner(state => {
     const files = memoryFiles(state.storage.sql);
     writeAsWaldo(files, { name: 'notes', read_revision: 0, content: 'Watching the lease reply.', reason: 'r', run_id: null, at: AT, budgetTokens: 2000, outside: false });
     writeAsWaldo(files, { name: 'constellation', read_revision: 0, content: 'Sam: books the <venue>.', reason: 'r', run_id: null, at: AT, budgetTokens: 2000, outside: true });
     ownerEdit(files, { name: 'profile', read_revision: 0, content: 'No meetings before 10.', at: AT });
+    writeAsWaldo(files, { name: 'profile', read_revision: 1, content: 'No meetings before 10.\nSam: books the <venue>.', reason: 'r', run_id: null, at: AT, budgetTokens: 2000, outside: true });
     const text = memoryFilesSection(files, BUDGETS);
-    expect(text.indexOf('<profile')).toBeLessThan(text.indexOf('<health'));
-    expect(text.indexOf('<health')).toBeLessThan(text.indexOf('<constellation'));
-    expect(text.indexOf('<constellation')).toBeLessThan(text.indexOf('<notes'));
-    expect(text).toContain('<profile revision="1" tokens="');
+    expect(text).toContain('<profile revision="2" tokens="');
     expect(text).toContain('[owner] No meetings before 10.');
-    expect(text).toContain('<health revision="0"');
     // An outside line is data in quotes, and nothing in it can close the file's tag.
     expect(text).toContain('[outside] "Sam: books the \\u003cvenue\\u003e."');
-    expect(text).toContain('Watching the lease reply.');
+    // The other core files are read on demand: the index says what each holds and when to read it.
+    expect(text).not.toContain('Watching the lease reply.');
+    expect(text).not.toContain('<notes');
+    for (const place of ['- health:', '- constellation:', '- notes:']) expect(text).toContain(place);
     expect(text).toMatch(/memory_files/);
   }));
 
@@ -44,21 +44,21 @@ describe('the memory files section', () => {
       writeAsWaldo(files, { name, read_revision: 0, create: true, summary: `Person ${i}, met at the offsite`, content: 'Met once.', reason: 'r', run_id: null, at: AT, budgetTokens: 2000, outside: false });
     }
     const text = memoryFilesSection(files, BUDGETS);
-    expect(text).toContain('Topic files (view one with memory_files; 51 in use):');
-    expect(text).toContain('- people/person-00.md (revision 1): Person 0, met at the offsite');
-    expect(text).toContain('- people/person-49.md (revision 1)');
+    expect(text).toContain('Topic files (read one with memory_files view):');
+    expect(text).toContain('- people/person-00.md: Person 0, met at the offsite');
+    expect(text).toContain('- people/person-49.md: ');
     expect(text).not.toContain('person-50.md');
     expect(text).toContain('(1 more: view the index with memory_files, page 2 on)');
     expect(files.topicPage(2)).toMatchObject({ files: [{ name: 'people/person-50.md' }], more: false });
   }));
 
-  it('a file over its budget is shown whole with one line asking Waldo to condense it', () => inOwner(state => {
+  it('a card over its budget is shown whole with one line asking Waldo to move and condense it', () => inOwner(state => {
     const files = memoryFiles(state.storage.sql);
     const long = Array.from({ length: 40 }, (_, i) => `Line ${i} of what Waldo watches for the owner this month.`).join('\n');
-    ownerEdit(files, { name: 'notes', read_revision: 0, content: long, at: AT });
-    const text = memoryFilesSection(files, { ...BUDGETS, notes: 100 });
+    ownerEdit(files, { name: 'profile', read_revision: 0, content: long, at: AT });
+    const text = memoryFilesSection(files, { ...BUDGETS, profile: 100 });
     expect(text).toContain('Line 39 of what Waldo watches');
-    expect(text).toMatch(/notes is over its budget.*condense/i);
+    expect(text).toMatch(/profile is over its budget.*move what belongs in another place.*condense/i);
   }));
 });
 

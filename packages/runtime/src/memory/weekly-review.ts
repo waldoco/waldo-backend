@@ -5,6 +5,8 @@ import { taskBrief, type JobBook, type JobRow } from '../tasks/jobs';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
 import { feedbackOn, type ToldRow } from '../output/told-today';
 import type { ClaimStore } from './claims';
+import type { OpenQuestion } from './memory-files-context';
+import { OPEN_QUESTION_GOAL, openQuestionsOf } from './memory-pass';
 
 // The weekly review: once a week a worker on the main model, with reasoning, reasons across every source the owner shares
 // (health trends, calendar, mail, screen time, places, people, open loops, past conversations) beside what Waldo knows
@@ -23,6 +25,7 @@ const GOAL = [
   'Once a week, step back and connect the dots across everything the owner shares with Waldo, the way a good chief of staff reviews the whole week on a Sunday.',
   'Read the life model with read_memory (by area, by search, or by ids such as c12). Then look across the sources listed under "What exists" below with the tools named there: health trends against the owner\'s usual, the calendar behind and ahead, mail, screen time, places, the people around them, open loops and past conversations. Read whatever you judge worth reading; read a whole week, paging long results. The data below is the week of feedback: each of Waldo\'s messages with what the owner did about it, and what Waldo did or chose not to do.',
   `Propose with ${WEEKLY_REVIEW_PROPOSAL}, one change per proposal: strengthen an entry the week bore out, revise one it contradicted, re-date one whose date moved, retire one that is no longer true, turn a reaction the owner repeated into a preference or a skill note, and connect: one pattern you found across sources, in words, naming the sources it links. Each says how sure you are and why, and points at the evidence (told ids, claim ids, the reads you made).`,
+  OPEN_QUESTION_GOAL,
   'Leave the owner\'s own entries alone: they outrank anything Waldo infers. A connection says the pattern in words, with the numbers that make it clear; the synced series stay in the health plane, so point at them rather than copying them. Propose nothing the sources do not support; an empty list is a fine answer.',
 ].join('\n');
 const DONE = `Finish with your proposals, the most telling first, each a ${WEEKLY_REVIEW_PROPOSAL} with args {op, id?, text?, on_date?, name?, summary?, body?, confidence, confidence_reason, evidence}. findings may say in words what you connected and what you checked.`;
@@ -75,6 +78,8 @@ export type WeeklyReviewApplierDeps = Readonly<{
   claims: ClaimStore; skills: Pick<OwnerSkills, 'load' | 'write'>; now(): number; transaction<T>(work: () => T): T;
   // The proposals the brain refused, on the job's own trace: op, entry id and reason, never the proposal's words.
   rejected(row: JobRow, rejections: readonly WeeklyReviewRejection[]): void;
+  // Keeps the questions the review proposed for the owner (night-upkeep openQuestions); absent while memory files are off.
+  openQuestions?(questions: readonly OpenQuestion[]): void;
 }>;
 
 const FENCED_AREAS = ['body', 'mind'];
@@ -87,6 +92,7 @@ export const weeklyReviewApplier = (deps: WeeklyReviewApplierDeps): MachineHandl
       .flatMap(proposal => { const parsed = weeklyReviewProposalSchema.safeParse(proposal.args); return parsed.success ? [parsed.data] : []; });
     const rejections: WeeklyReviewRejection[] = [];
     deps.transaction(() => {
+      deps.openQuestions?.(openQuestionsOf(result.proposals));
       const { claims } = deps;
       const keepsHealth = claims.keepsHealth?.() !== false;
       const live = () => [...claims.claims(), ...claims.claims('promoted')];

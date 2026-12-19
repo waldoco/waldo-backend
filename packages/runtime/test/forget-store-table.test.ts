@@ -20,6 +20,7 @@ const TABLES: Record<string, Row> = {
   waldo_notes: purged('forget-waldo-notes.test.ts'),
   turn_tool_rounds: purged('forget-turn-tool-rounds.test.ts'),
   memory_files: purged('forget-memory-files.test.ts'),
+  memory_top: purged('forget-memory-files.test.ts'),
   home_card: purged('forget-home-card.test.ts'),
   wake_untold: purged('forget-wake-untold.test.ts'),
   wake_unreached: purged('forget-wake-untold.test.ts'),
