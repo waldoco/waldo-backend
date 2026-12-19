@@ -179,9 +179,15 @@ const harnessTools = (tools: readonly string[]): string => {
 // (channels/async-tools.ts).
 export type BehaviorPromptOptions = Readonly<{ toolSearch?: boolean | 'harness'; direct?: ReadonlySet<string>; background?: boolean }>;
 
-export function messagingSystemPrompt(tools: readonly string[], presentation?: SurfacePresentation, { toolSearch = false, direct = new Set(), background = false }: BehaviorPromptOptions = {}): string {
+// How the tools beyond the function list are offered: the catalogue by group under the harness loader, a pointer to tool search
+// under the provider's, or a line saying there are none.
+const catalogueTail = (tools: readonly string[], toolSearch: boolean | 'harness', direct: ReadonlySet<string>): readonly string[] => {
   const searchLine = toolSearch === 'harness' ? harnessTools(tools.filter((name) => !direct.has(name))) : toolSearch ? TOOL_SEARCH_LINE : undefined;
-  const tail = [...(tools.length > 0 && searchLine ? [searchLine] : []), ...(tools.length === 0 ? ['Tools available in this chat: none.'] : [])];
+  return [...(tools.length > 0 && searchLine ? [searchLine] : []), ...(tools.length === 0 ? ['Tools available in this chat: none.'] : [])];
+};
+
+export function messagingSystemPrompt(tools: readonly string[], presentation?: SurfacePresentation, { toolSearch = false, direct = new Set(), background = false }: BehaviorPromptOptions = {}): string {
+  const tail = catalogueTail(tools, toolSearch, direct);
   const webSearch = background ? tools.includes('web_search') : tools.length === 0 || tools.includes('web_search');
   return [...behaviour(webSearch, background, presentation), ...(presentation ? [surfacePresentationPrompt(presentation, tools)] : []), ...tail].join('\n\n');
 }
@@ -198,8 +204,7 @@ const behaviour = (webSearch: boolean, background: boolean, presentation?: Surfa
 // prefix for both: the shared behaviour with the whole tool ladder and no surface, then the tool catalogue. What only this
 // turn's surface or kind says rides its own message (turnBehaviour), after the history.
 export function ownerHeadPrompt(tools: readonly string[], { toolSearch = false, direct = new Set() }: Omit<BehaviorPromptOptions, 'background'> = {}): string {
-  const searchLine = toolSearch === 'harness' ? harnessTools(tools.filter((name) => !direct.has(name))) : toolSearch ? TOOL_SEARCH_LINE : undefined;
-  const tail = [...(tools.length > 0 && searchLine ? [searchLine] : []), ...(tools.length === 0 ? ['Tools available in this chat: none.'] : [])];
+  const tail = catalogueTail(tools, toolSearch, direct);
   const webSearch = tools.length === 0 || tools.includes('web_search');
   return [IDENTITY, WALDO_LENS, HOST_HOLDS, VOICE, WRITING, AHEAD, BETWEEN, WALDO_VOCABULARY, tasks(webSearch, 'both', false), EXAMPLES, DOING, HEALTH, REMEMBERING, ...tail].join('\n\n');
 }
