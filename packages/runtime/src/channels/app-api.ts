@@ -6,6 +6,9 @@ import { APP_CHAT_UPLOAD_KIND_HEADER, APP_CHAT_UPLOAD_MAX_BYTES, APP_CHAT_UPLOAD
 import type { AppApprovalCards } from './approvals';
 import { appQuickRepliesPart } from './surfaces/app';
 import { consoleAuth, sessionFamily, signedInRecently, type ConsoleAuth, type EmailSignIn } from '../identity/console-auth';
+import { passkeyDirectory } from '../identity/passkey-directory';
+import { handlePasskeys, handlePasskeySignIn, passkeyConfig, type PasskeyEnv } from './app-passkeys';
+import { APP_PASSKEYS_PATH } from '../../../contracts/src/app/passkeys';
 import { readOwnerDemand } from '../health/calendar-demand-route';
 import { notifyOwnerHealthSamples, notifyOwnerPlaceArrived, notifyOwnerPlaceMoved, notifyOwnerZoneChange, type ArrivalPlace } from '../health/zone-change-route';
 import { wakeFreshMs } from '../health/wake-notice';
@@ -68,7 +71,7 @@ const MAX_BODY_BYTES = 8192;
 const authRevision = (request: Request) => appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'auth');
 
 // APP_ID_TOKEN_SIGNIN "1" serves Sign in with Apple and Google; otherwise the route answers 404 and the app offers the email code.
-type AppEnv = OwnerDirectoryEnv & PublicOriginEnv & OpenSignupEnv & EdgeQueueEnv & WeatherKitEnv & Readonly<{ OWNER_DO?: DurableObjectNamespace; RESPONSIBILITY_RATE_LIMITER?: RateLimit; IMESSAGE_WALDO_ADDRESS?: string; APP_ID_TOKEN_SIGNIN?: string; HEALTH_PROVISIONAL_SCORES?: string; HEALTH_TRAINING_LOAD?: string; HEALTH_SCORE_PARTS?: string; HEALTH_USUAL?: string; HEALTH_DAY_LOAD?: string; HEALTH_PASSIVE_LOAD?: string; HEALTH_STRESS_CURVE?: string; HEALTH_FORM_CURVE?: string; HEALTH_COACHING?: string; HEALTH_WEAR_HRV?: string; HEALTH_WEAR_ALL_DAY?: string; SCREEN_TIME?: string; PHONE_CONTEXT?: string; DEVICE_SIGNALS?: string; APP_CONTEXT_RATE_LIMITER?: RateLimit; DEVICE_PLACE?: string; DEVICE_WEATHER?: string; DEVICE_CALENDAR?: string; WAKE_BRIEF?: string; WAKE_BRIEF_FRESH_MIN?: string; APP_CHAT_ATTACHMENTS?: string; WORKOUT_WAKE?: string; ARRIVAL_LOOK?: string }>;
+type AppEnv = OwnerDirectoryEnv & PasskeyEnv & PublicOriginEnv & OpenSignupEnv & EdgeQueueEnv & WeatherKitEnv & Readonly<{ OWNER_DO?: DurableObjectNamespace; RESPONSIBILITY_RATE_LIMITER?: RateLimit; IMESSAGE_WALDO_ADDRESS?: string; APP_ID_TOKEN_SIGNIN?: string; HEALTH_PROVISIONAL_SCORES?: string; HEALTH_TRAINING_LOAD?: string; HEALTH_SCORE_PARTS?: string; HEALTH_USUAL?: string; HEALTH_DAY_LOAD?: string; HEALTH_PASSIVE_LOAD?: string; HEALTH_STRESS_CURVE?: string; HEALTH_FORM_CURVE?: string; HEALTH_COACHING?: string; HEALTH_WEAR_HRV?: string; HEALTH_WEAR_ALL_DAY?: string; SCREEN_TIME?: string; PHONE_CONTEXT?: string; DEVICE_SIGNALS?: string; APP_CONTEXT_RATE_LIMITER?: RateLimit; DEVICE_PLACE?: string; DEVICE_WEATHER?: string; DEVICE_CALENDAR?: string; WAKE_BRIEF?: string; WAKE_BRIEF_FRESH_MIN?: string; APP_CHAT_ATTACHMENTS?: string; WORKOUT_WAKE?: string; ARRIVAL_LOOK?: string }>;
 
 const UPLOAD_READ_MS = 60_000;
 // Errors before authentication share one shape so the app cannot learn who is invited.
@@ -150,7 +153,7 @@ const authenticate = async (request: Request, auth: ConsoleAuth): Promise<{ doNa
 };
 
 // An identity token is keyed by its digest: the throttle table keeps its keys.
-const admit = async (env: AppEnv, auth: ConsoleAuth, request: Request, kind: 'send' | 'verify' | 'id_token' | 'join', address: string): Promise<'ok' | 'limited' | 'unavailable'> => {
+const admit = async (env: AppEnv, auth: ConsoleAuth, request: Request, kind: 'send' | 'verify' | 'id_token' | 'join' | 'passkey', address: string): Promise<'ok' | 'limited' | 'unavailable'> => {
   if (!env.RESPONSIBILITY_RATE_LIMITER) return 'unavailable';
   const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
   try {
@@ -345,6 +348,16 @@ const routeApp = async (request: Request, env: AppEnv, auth: ConsoleAuth | null,
     return appSignIn(env, auth, joined.doName);
   }
 
+  // Passkey sign-in (contract app/passkeys.ts): the same throttle as the other sign-ins, keyed by the credential, and the same session.
+  const passkeys = passkeyConfig(env), passkeyBook = passkeys ? passkeyDirectory(env) : null;
+  const passkeySignIn = await handlePasskeySignIn(request, url, passkeys, passkeyBook && {
+    directory: passkeyBook,
+    limitOptions: async () => { try { return (await env.RESPONSIBILITY_RATE_LIMITER!.limit({ key: `app-passkey-options-ip:${request.headers.get('cf-connecting-ip') ?? 'unknown'}` })).success ? 'ok' : 'limited'; } catch { return 'unavailable'; } },
+    admit: key => admit(env, auth, request, 'passkey', key),
+    signIn: doName => appSignIn(env, auth, doName),
+  });
+  if (passkeySignIn) return passkeySignIn;
+
   const who = await authenticate(request, auth);
   if (who === 'unavailable') return fail(503);
   if (who === 'unauthenticated') return fail(401);
@@ -374,6 +387,12 @@ const routeApp = async (request: Request, env: AppEnv, auth: ConsoleAuth | null,
         // With the ingress queue: the same notice through the queue; otherwise the signed call to the owner object.
         ...(() => { const notify = healthNotifier(env, doName, { samples: (woke, workout) => notifyOwnerHealthSamples(owners, secret, doName, 'readings', woke, workout), settings: () => notifyOwnerHealthSamples(owners, secret, doName, 'settings') });
           return { notifySamples: notify.samples, notifySettings: notify.settings }; })() } : {}) });
+  }
+  // The owner's passkeys spend their own per-owner budget; adding one needs a recent sign-in. Off, the routes are not there.
+  if (url.pathname === APP_PASSKEYS_PATH || url.pathname.startsWith(`${APP_PASSKEYS_PATH}/`)) {
+    if (passkeys && !passkeyBook) return fail(503);
+    try { if (!(await env.RESPONSIBILITY_RATE_LIMITER.limit({ key: `app-passkeys:${who.doName}` })).success) return fail(429); } catch { return fail(503); }
+    return (await handlePasskeys(request, url, passkeys, passkeyBook && { directory: passkeyBook, doName: who.doName, signedInRecently: signedIn }))!;
   }
   // Screen time spends its own per-owner budget. Off, the routes are not there.
   if (url.pathname === APP_SCREEN_TIME_PATH || url.pathname.startsWith(`${APP_SCREEN_TIME_PATH}/`)) {
