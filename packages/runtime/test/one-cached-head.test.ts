@@ -7,6 +7,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER } from '@waldo/contracts';
 import { appSubjectFor } from '../src/channels/app-api';
+import { reminderBook } from '../src/channels/reminders';
 import { traceBook } from '../src/channels/harness';
 import { AnthropicMessagesAdapter } from '../src/llm/anthropic';
 import { modelCost } from '../src/llm/pricing';
@@ -107,7 +108,7 @@ type Step = Readonly<{ label: string; kind: 'chat' | 'run'; calls: number; read:
 describe('one cached head for the owner\'s chat and the runs Waldo starts', { timeout: 180_000 }, () => {
   it('a run reads the chat\'s prefix and a chat turn reads what a run kept warm; each writes only its own tail', async () => {
     const steps: Step[] = [];
-    let profileRewrite = 0, nowRewrite = 0;
+    let profileRewrite = 0, nowRewrite = 0, reminder: Step | undefined;
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(NAME)), async (instance, state) => {
       const poolAlarm = vi.spyOn(instance as Owner, 'alarm').mockResolvedValue(undefined);
       claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
@@ -184,6 +185,14 @@ describe('one cached head for the owner\'s chat and the runs Waldo starts', { ti
         await saysInApp(owner, state, 'What is left this week?');
         nowRewrite = step('chat after a now write', 'chat', await feed()).write;
 
+        // A reminder the owner set fires two minutes after their turn: it is a run Waldo starts, so it reads the same head and
+        // history the turn left warm and writes only its own message.
+        await reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: () => new Date(Date.now()) }, () => 'cached-head')
+          .set({ note: 'Send Sam the deck.', at: new Date(start + 31 * 60_000).toISOString().slice(0, 16), repeat: 'none' });
+        vi.setSystemTime(start + 31 * 60_000 + 1_000);
+        await state.storage.deleteAlarm(); await OwnerDO.prototype.alarm.call(owner);
+        reminder = step('reminder after a chat', 'chat', await feed());
+
         console.log(`ONE_CACHED_HEAD ${JSON.stringify({ historyMessages: (runBody.messages as unknown[]).length, steps, profileRewrite, nowRewrite })}`);
       } finally { await state.storage.deleteAlarm(); poolAlarm.mockRestore(); }
     });
@@ -200,5 +209,8 @@ describe('one cached head for the owner\'s chat and the runs Waldo starts', { ti
     // A card change between two turns rides the newest message; the top and the history after it are read back, not rewritten.
     expect(profileRewrite).toBeLessThan(10_000);
     expect(nowRewrite).toBeLessThan(10_000);
+    expect(reminder?.calls).toBeGreaterThan(0);
+    expect(reminder!.read).toBeGreaterThan(90_000);
+    expect(reminder!.write).toBeLessThan(20_000);
   });
 });
