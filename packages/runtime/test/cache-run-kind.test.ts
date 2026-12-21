@@ -6,8 +6,8 @@ import { costRollupDelta, runKindOf } from '../src/observability/cost-rollup';
 
 describe('cache hit rate per run kind (B18)', () => {
   it('labels a run by a closed kind read off its trace, never the trace itself', () => {
-    expect(['tg-12', 'whatsapp-3', 'app-9-reply', 'loop_abc', 'task:j1:2', 'intake:onboarding', 'cost:telegram', 'mcp']
-      .map(runKindOf)).toEqual(['chat', 'chat', 'chat', 'loop', 'worker', 'intake', 'other', 'other']);
+    expect(['tg-12', 'whatsapp-3', 'app-9-reply', 'loop_abc', 'reminder:r1:1797000000000:0', 'task:j1:2', 'intake:onboarding', 'cost:telegram', 'compaction:whatsapp:1', 'mcp']
+      .map(runKindOf)).toEqual(['chat', 'chat', 'chat', 'loop', 'loop', 'worker', 'intake', 'other', 'other', 'other']);
   });
   it('carries the cached and cache-write tokens of a model call into its run kind bucket', () => {
     const row = costRollupDelta({ trace: 'loop_1', hop: 'llm_reply', ms: 1, ok: true, usage: { model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, input: 1200, output: 50, cached: 900, cache_write: 200 } }, Date.UTC(2026, 10, 30));

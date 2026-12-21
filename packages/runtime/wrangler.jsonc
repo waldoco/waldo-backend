@@ -87,6 +87,9 @@
       "PHONE_SMS_DAILY_LIMIT": "20",
       "CONSOLE_GOOGLE_SIGNIN": "0",
       "APP_ID_TOKEN_SIGNIN": "0",
+      "APP_PASSKEYS": "0",
+      "WALDO_PASSKEY_RP_ID": "",
+      "WALDO_PASSKEY_ORIGINS": "",
       "OPEN_SIGNUP": "0",
       "MAIL_SOURCE_FOLLOWUPS": "0",
       "MCP_READ_INTENTS": "0",
@@ -310,6 +313,11 @@
           "PHONE_SMS_DAILY_LIMIT": "20",
           "CONSOLE_GOOGLE_SIGNIN": "0",
           "APP_ID_TOKEN_SIGNIN": "1",
+          // Passkey sign-in (contract app/passkeys.ts). The iPhone app answers as https://heywaldo.in; an Android build as the hash of the
+          // key it is signed with: the Expo debug key the tester APKs carry. A release key is added beside it when there is one.
+          "APP_PASSKEYS": "1",
+          "WALDO_PASSKEY_RP_ID": "heywaldo.in",
+          "WALDO_PASSKEY_ORIGINS": "https://heywaldo.in,android:apk-key-hash:-sYXRdwJA3hvue3mKpYrOZ9zSPC7b4mbgzJmdZEDO5w",
           "OPEN_SIGNUP": "1",
           "MCP_READ_INTENTS": "1",
           "IMESSAGE_CONNECTOR_ENABLED": "1",

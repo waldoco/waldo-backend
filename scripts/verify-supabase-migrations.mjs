@@ -155,6 +155,7 @@ const expectedMigrations = [
   '20261210110000_health_whoop_depth_query.sql',
   '20261214100000_health_whoop_one_yes.sql',
   '20261215100000_waldo_cost_by_run_kind.sql',
+  '20261220090000_waldo_passkeys.sql',
 ];
 
 const migrationDir = new URL('../supabase/migrations/', import.meta.url);

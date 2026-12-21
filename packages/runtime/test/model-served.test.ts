@@ -16,7 +16,7 @@ describe('the model_served line', () => {
   it('names the provider, model, role, cost kind, tokens and cost of a call that answered, and nothing else', () => {
     expect(modelServedLine(call())).toEqual({
       event: 'model_served', owner: 'owner-do-name', trace: 'loop_0123456789ab', provider: 'openai', model: OPENAI_GPT_6_1_TERRA_MODEL,
-      role: 'loop', cost_kind: 'proactive', input: 1_000, uncached: 350, output: 200, cached: 600, cache_write: 50, cache_write_5m: 50, cache_write_1h: 0,
+      role: 'loop', purpose: 'reply', cost_kind: 'proactive', input: 1_000, uncached: 350, output: 200, cached: 600, cache_write: 50, cache_write_5m: 50, cache_write_1h: 0,
       usd: modelCost(usage)!.total, fallback: false,
     });
   });
@@ -36,6 +36,10 @@ describe('the model_served line', () => {
 
   it('reads the role from the run: an owner chat is a reply, a task worker a worker', () => {
     expect(modelServedLine(call({ trace: 'whatsapp-12' }))).toMatchObject({ role: 'reply' });
+    // A side call inside a run names what it was for, so spend can be split by purpose as well as by run.
+    expect(modelServedLine(call({ hop: 'llm_memory_note' }))).toMatchObject({ role: 'loop', purpose: 'memory_note' });
+    // A reminder the owner set is a run Waldo starts.
+    expect(modelServedLine(call({ trace: 'reminder:r1:1797000000000:0', cost_kind: undefined }))).toMatchObject({ role: 'loop', cost_kind: 'proactive' });
     expect(modelServedLine(call({ trace: 'task:job-1:1', hop: 'llm_task', cost_kind: 'worker' }))).toMatchObject({ role: 'worker', cost_kind: 'worker' });
   });
 

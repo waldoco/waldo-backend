@@ -9,11 +9,11 @@ import { modelCost, uncachedInput } from '../llm/pricing';
 // model is '' for spend that is not a model call (sandbox or browser time, broker calls).
 // broker_calls has no producer yet; the column exists so the rollup shape does not change when one lands.
 // run_kind: which kind of run spent it, a closed label (chat, loop, worker, intake, other) read off the trace, so the cache hit
-// rate can be read per run kind with no owner or trace id in the label.
+// rate can be read per run kind with no owner or trace id in the label. A reminder the owner set fires as a run Waldo starts.
 export const RUN_KINDS = ['chat', 'loop', 'worker', 'intake', 'other'] as const;
 export type RunKind = typeof RUN_KINDS[number];
 export const runKindOf = (trace: string): RunKind =>
-  trace.startsWith('loop_') ? 'loop'
+  trace.startsWith('loop_') || trace.startsWith('reminder:') ? 'loop'
   : trace.startsWith('task:') ? 'worker'
   : trace.startsWith('intake') ? 'intake'
   : /^[a-z]{1,16}-\d+(?:-reply)?$/.test(trace) ? 'chat'
@@ -68,14 +68,15 @@ export const costRollupDelta = (entry: TurnLogEntry, at: number): CostRollupRow 
 // route left its first provider or model (a same-model retry is not a fallback). No text, and no owner identity but the owner
 // object's name. A failed call, a billed failed attempt and the template floor are not served calls. The trace joins a loop
 // run's loop_run_start line, which names what started it (facts, beat, timer, baseline). input is the whole prompt: cached,
-// both cache writes and uncached add up to it.
+// both cache writes and uncached add up to it. purpose is what the call was for (the reply, the note pass, a compaction), so a
+// run's side calls can be told from its replies.
 export const modelServedLine = (entry: TurnLogEntry) => {
   if (!entry.ok || !entry.usage || !entry.hop.startsWith('llm_') || entry.hop.endsWith('_attempt')) return null;
   const run = runKindOf(entry.trace), { usage } = entry;
   const written = usage.cache_write ?? 0, hour = Math.min(usage.cache_write_1h ?? 0, written);
   return {
     event: 'model_served' as const, owner: entry.owner, trace: entry.trace, provider: entry.provider, model: usage.model,
-    role: run === 'chat' ? 'reply' : run, cost_kind: ledgerKindOf(entry), input: usage.input,
+    role: run === 'chat' ? 'reply' : run, purpose: entry.hop.slice('llm_'.length), cost_kind: ledgerKindOf(entry), input: usage.input,
     uncached: uncachedInput({ input: usage.input, cached: usage.cached, cache_write: written }), output: usage.output, cached: usage.cached,
     cache_write: written, cache_write_5m: written - hour, cache_write_1h: hour, usd: modelCost(usage)?.total ?? 0, fallback: entry.fallback_fired === true,
   };
