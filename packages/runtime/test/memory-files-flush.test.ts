@@ -6,6 +6,7 @@ import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import { canonicalOwnerConversationStore } from '../src/conversation/canonical-owner-store';
 import { COMPACTION, COMPACTION_INSTRUCTION } from '../src/conversation/compaction';
+import { OpenAIResponsesAdapter, type OpenAIResponsesClient } from '../src/llm/openai';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import { localTrustedBriefScheduleInput } from '../src/llm/run-loop-adapters';
 import { claimStore } from '../src/memory/claims';
@@ -35,7 +36,11 @@ const storageOf = () => {
 };
 const summaryStored = (data: Map<string, unknown>) => [...data.values()].some(value => (value as { role?: string })?.role === 'compaction');
 
-const run = (name: string, failFlush: boolean, check: (seen: Readonly<{ logs: TurnLogEntry[]; flushes: LLMGatewayRequest['request'][]; summaryAtWrite: boolean[]; notes: () => string; data: Map<string, unknown> }>) => void) =>
+// A model that has saved what it wants to keep may stop there: OpenAI then answers with reasoning alone, no text and no call.
+const savedAndSilent = new OpenAIResponsesAdapter({ apiKey: 'fixture-openai', client: { responses: { create: async () => ({ id: 'r', status: 'completed', output_text: '',
+  output: [{ type: 'reasoning', summary: [] }], usage: { input_tokens: 1, output_tokens: 1 } }) } } as unknown as OpenAIResponsesClient });
+
+const run = (name: string, flush: 'speaks' | 'silent' | 'fails', check: (seen: Readonly<{ logs: TurnLogEntry[]; flushes: LLMGatewayRequest['request'][]; summaryAtWrite: boolean[]; notes: () => string; data: Map<string, unknown> }>) => void) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     Object.assign(COMPACTION, { enabled: true, budgetTokens: BUDGET, minOwnerRows: 2, minIntervalMs: 0 });
     const sql = state.storage.sql;
@@ -43,13 +48,14 @@ const run = (name: string, failFlush: boolean, check: (seen: Readonly<{ logs: Tu
     const files = ownerMemoryFiles(state.storage, store, () => WALDO_CHAT_MODEL);
     const storage = storageOf();
     const logs: TurnLogEntry[] = [], flushes: LLMGatewayRequest['request'][] = [], summaryAtWrite: boolean[] = [];
-    const gateway: LLMGatewayAdapter = { async complete({ request }) {
+    const gateway: LLMGatewayAdapter = { async complete(sent) {
+      const { request } = sent;
       const done = (text: string, tool_calls?: Array<{ call_id: string; name: string; arguments: string }>) =>
         ({ ok: true as const, data: { model: request.model, text, ...(tool_calls ? { tool_calls } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
       if (request.system?.startsWith(COMPACTION_INSTRUCTION.slice(0, 40))) return done('The owner asked six questions.');
       if (!request.system?.includes(MEMORY_FILES_FLUSH)) return done(request.response_format ? '{}' : 'Noted.');
       flushes.push(request);
-      if (failFlush) throw new Error('provider unavailable');
+      if (flush === 'fails') throw new Error('provider unavailable');
       const turns = request.tool_turns ?? [];
       if (!turns.length) return done('', [{ call_id: 'v1', name: 'memory_files', arguments: JSON.stringify({ command: 'view', path: 'notes' }) }]);
       if (turns.length === 1) {
@@ -57,7 +63,7 @@ const run = (name: string, failFlush: boolean, check: (seen: Readonly<{ logs: Tu
         summaryAtWrite.push(summaryStored(storage.data));
         return done('', [{ call_id: 'w1', name: 'memory_files', arguments: JSON.stringify({ command: 'write', path: 'notes', read_revision: revision, content: KEPT, reason: 'from the chat before it leaves view' }) }]);
       }
-      return done('Kept.');
+      return flush === 'silent' ? savedAndSilent.complete(sent) : done('Kept.');
     } };
     const conversations = canonicalOwnerConversationStore(storage, { invocation: localTrustedBriefScheduleInput().admission as never, assertCurrent: async () => undefined });
     const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture-openai', primary: 'openai', toolLoader: 'harness' } as never, conversations, store];
@@ -71,7 +77,7 @@ const run = (name: string, failFlush: boolean, check: (seen: Readonly<{ logs: Tu
   });
 
 it('the memory files keep what the model judged worth keeping from the span, before its summary is written', async () => {
-  await run('memory-files-flush', false, ({ logs, flushes, summaryAtWrite, notes, data }) => {
+  await run('memory-files-flush', 'speaks', ({ logs, flushes, summaryAtWrite, notes, data }) => {
     expect(flushes.length).toBeGreaterThan(0);
     // The flush reads the span, and is offered the memory files and nothing else.
     expect(JSON.stringify(flushes[0]!.messages)).toContain(question(1).slice(0, 40));
@@ -83,8 +89,17 @@ it('the memory files keep what the model judged worth keeping from the span, bef
   });
 });
 
+it('a model that saves and says nothing more has finished: the summary is written, and it is not asked again', async () => {
+  await run('memory-files-flush-silent', 'silent', ({ logs, flushes, notes, data }) => {
+    expect(notes()).toContain(KEPT);
+    expect(summaryStored(data)).toBe(true);
+    expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: true, code: 'compacted' });
+    expect(flushes.filter(request => request.tool_turns?.length === 2)).toHaveLength(1);
+  });
+});
+
 it('a files step that fails writes no summary, so the span stays in view for the next attempt', async () => {
-  await run('memory-files-flush-fails', true, ({ logs, notes, data }) => {
+  await run('memory-files-flush-fails', 'fails', ({ logs, notes, data }) => {
     expect(notes()).not.toContain(KEPT);
     expect(summaryStored(data)).toBe(false);
     expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: false, code: 'files_flush_failed' });

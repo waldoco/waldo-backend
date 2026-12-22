@@ -148,7 +148,8 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
       // A refusal fails whatever it wrote before declining, so the route moves on. Only the policy category crosses into
       // the trace; the explanation can quote the request.
       if (response.stop_reason === 'refusal') return { ok: false, code: 'rejected', error: `Anthropic refused the request (${response.stop_details?.category ?? 'uncategorised'})`, spent };
-      if (text.length === 0 && toolCalls.length === 0) {
+      const quietEnd = text.length === 0 && toolCalls.length === 0 && input.request.may_end_quietly === true && response.stop_reason === 'end_turn';
+      if (text.length === 0 && toolCalls.length === 0 && !quietEnd) {
         if (truncated) return { ok: false, code: 'oversize', error: `Anthropic output incomplete: ${response.stop_reason}`, spent };
         return { ok: false, code: 'transient', error: 'Anthropic returned empty output', spent };
       }
@@ -160,6 +161,7 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
         output_items: [...searched, ...response.content].map((block) => ({ type: block.type, [OUTPUT_ITEM_PROVIDER]: ANTHROPIC_PROVIDER, block: block as unknown as Record<string, unknown> })),
         latency_ms: Date.now() - startedAt,
         ...(truncated ? { truncated: true } : {}),
+        ...(quietEnd ? { quiet_end: true as const } : {}),
         ...(ttftMs === undefined ? {} : { ttft_ms: ttftMs }),
       };
       this.onResponseMetadata?.({
