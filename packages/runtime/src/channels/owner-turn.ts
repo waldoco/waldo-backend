@@ -57,11 +57,10 @@ import { ownerRunFacts } from '../tools/run-authority';
 import { FIND_TOOLS, harnessToolLoader, META_TOOLS, toolOfCall } from '../tools/loader';
 import { offeredHandlers } from '../tools/eligibility';
 import { fitPromptToBudget } from '../prompt/fit-prompt';
-import { ownerProfilePrompt } from '../memory/owner-profile';
-import { fence, FORGOTTEN, withoutBringUpLess, applyClaimOps, applyPromotion, CLAIM_OPS_SCHEMA, FLUSH_INSTRUCTION, flushInput, HEALTH_NOTES_OFF, turnMemoryPrompt, MIGRATION_INSTRUCTION, NIGHTLY_MEMORY_INSTRUCTION, nightlyInput, promotionInstruction, PROMOTION_SCHEMA, promotionInput, SOURCE_CLAIMS_SCHEMA, OUTCOME_MEMORY_INSTRUCTION, outcomesInput, withoutHealthClaims, type ClaimStore, RETIRE_RULES } from '../memory/claims';
+import { fence, FORGOTTEN, applyClaimOps, applyPromotion, CLAIM_OPS_SCHEMA, FLUSH_INSTRUCTION, flushInput, HEALTH_NOTES_OFF, turnMemoryPrompt, MIGRATION_INSTRUCTION, NIGHTLY_MEMORY_INSTRUCTION, nightlyInput, promotionInstruction, PROMOTION_SCHEMA, promotionInput, SOURCE_CLAIMS_SCHEMA, OUTCOME_MEMORY_INSTRUCTION, outcomesInput, withoutHealthClaims, type ClaimStore, RETIRE_RULES } from '../memory/claims';
 import { OWNER_WORDS_CHECK_FORMAT, OWNER_WORDS_CHECK_INSTRUCTION, ownerWordsCheckInput, ownerWordsStated, type OwnerWordsCheck } from '../memory/owner-words-check';
 import { sha256Hex } from '../context-composer/canonical';
-import { outsideView, ownNotesView } from '../memory/outside-view';
+import { outsideView } from '../memory/outside-view';
 import { SUMMARY_INSTRUCTION, SUMMARY_SCHEMA } from '../onboarding/summary';
 import type { ConversationStore, WindowStart } from './conversation-store';
 import { reactionInstruction, reactionSchema } from './reactions';
@@ -149,7 +148,7 @@ export class OvertakenTurnError extends Error { constructor() { super('owner tur
 // asyncTools: the owner's own turn holds no long tool (async-tools.ts); its long work goes to start_task. runTimeline: the owner's own chain, which a run Waldo starts reads and never writes.
 // skills: one book for every turn this responder runs, for a host that admits no turn of its own (the eval world). A skill
 // capability is bound to one turn id, so this book must follow the running turn; a pinned one refuses every later turn.
-export type OwnerContextIntegration = Readonly<{ skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; history?: OwnerHistoryFactory; runTimeline?: RunTimeline; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds;
+export type OwnerContextIntegration = Readonly<{ skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; history?: OwnerHistoryFactory; runTimeline?: RunTimeline; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds;
   // While an alarm runs machine turns: the time they may run to (the alarm's end less the close margin) and whether the
   // owner's own message is waiting for the chain. Undefined outside an alarm, where a machine turn keeps TURN_TIME_BUDGET_MS.
   machineTime?: () => Readonly<{ deadline: number; yieldNow(): boolean }> | undefined;
@@ -173,7 +172,7 @@ export type RunSpend = Readonly<{ calls: number; model: string; input: number; c
   cache_write: number; cache_write_1h: number; max_input: number; first: Readonly<{ input: number; cached: number; cache_write: number }> }>;
 export type RunEndReport = Readonly<{ reason: string; why?: string; tools: readonly string[]; spend?: RunSpend; inward?: readonly string[]; chosen?: EndRunArgs }>;
 // This owner's spend so far this month and the ceiling it is held to, read once when a turn starts.
-type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; runTimeline?: RunTimeline; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; inventory?: OwnerContextIntegration['inventory']; pendingFacts?: OwnerContextIntegration['pendingFacts']; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName, history?: readonly Readonly<{ role: string; content: string }>[]) => Readonly<{ top: string; tail: string }>; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
+type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; runTimeline?: RunTimeline; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; inventory?: OwnerContextIntegration['inventory']; pendingFacts?: OwnerContextIntegration['pendingFacts']; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName, history?: readonly Readonly<{ role: string; content: string }>[]) => Readonly<{ top: string; tail: string }>; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
 
 // Which scoped responder each owner field reaches. A scoped responder is built per run scope: the owner's own message
 // ('chat'), a Waldo-started run as the admitted owner ('job'), or a compaction pass over one chain ('compaction'). Every
@@ -188,7 +187,7 @@ const SCOPED_FIELDS = {
   asyncTools: ['chat'],
   forgetBarrier: ['chat', 'job', 'compaction'], forgetPass: ['chat', 'job', 'compaction'],
   loopIsSourceBound: ['chat', 'job'], loopHasPassed: ['chat', 'job'],
-  profileView: ['chat', 'job'], memoryValidity: ['chat', 'job'], memoryFiles: ['chat', 'job'],
+  memoryValidity: ['chat', 'job'], memoryFiles: ['chat', 'job'],
   memoryUsed: ['chat', 'job'], turnCharts: ['chat', 'job'],
   // The tools the model loaded stay offered on the owner's next message and on Waldo's next run alike.
   promotedTools: ['chat', 'job'], noteLoaded: ['chat', 'job'],
@@ -556,13 +555,6 @@ export const createOwnerResponder = (
   const forgetBarrierMode: ForgetBarrierMode = privateOwner?.forgetBarrier ?? 'reads';
   const barrier = () => forgetBarrier(heldTopics(), forgetBarrierMode);
   const promptMemory = (): ClaimStore | undefined => memory && barrierMemory(memory, heldTopics);
-  // A job built from outside content reads the whole store, marked so each note shows its origin; one whose mark follows what it
-  // reads is shown the owner's own notes up front.
-  // A turn that speaks unprompted never sees a claim the owner asked Waldo to bring up less; the nightly review reads memory whole.
-  const memoryFor = (store: ClaimStore): ClaimStore => {
-    const read = markFollowsReads ? ownNotesView(store) : backgroundSourceTaint !== 'external' ? store : outsideView(store);
-    return ownerTurnActive ? read : withoutBringUpLess(read);
-  };
   const consumeRound = async () => {
     const added = await control.roundAsync();
     if (added === null) return null;
@@ -785,7 +777,6 @@ export const createOwnerResponder = (
           for (const [id, turn] of recentOwnerTurns) if (!visibleOwnerTexts.has(turn.text)) recentOwnerTurns.delete(id);
           const held = heldTopics();
           const heldKey = [...held].sort().join('\u0000');
-          const ownerCurrentText = withoutHostLabel(request.messages.at(-1)?.content ?? '') + added;
           await assertCurrent();
           const skillPrompt = skills ? await skills.prompt(CANARIES) : undefined;
           await assertCurrent();
@@ -839,7 +830,6 @@ export const createOwnerResponder = (
             jobContext: { kind: 'text', origin: 'external', text: promptContext },
             orders: { kind: 'lines', origin: 'owner_record', text: standingOrders?.() ?? '' },
             loops: { kind: 'sized', origin: 'owner_record', text: (loopsRoom: number) => standingOrders?.({ loopsRoom }) ?? '' },
-            memory: { kind: 'sized', origin: 'owner_store', text: (room: number) => memory && !privateOwner?.memoryFiles ? (privateOwner?.profileView ? ownerProfilePrompt : turnMemoryPrompt)(memoryFor(promptMemory()!), ownerCurrentText, room) : '' },
             earlier: { kind: 'lines', origin: 'external', text: raw?.earlier ?? '' },
             now: { kind: 'text', origin: 'external', text: raw?.now ?? '' },
             pending: { kind: 'text', origin: 'external', text: raw?.pending ?? '' },
@@ -875,7 +865,6 @@ export const createOwnerResponder = (
                 health: healthPrompt ? `${SHARED_HEALTH_LABEL}\n${healthPrompt}` : undefined,
                 ownerProfile: ownerProfileLine, memoryNow: memoryShown?.tail, taskContext: cut.taskContext, connections,
               },
-              ...(memory ? { memory: cut.memory } : {}),
               loops: cut.loops,
               room: systemRoom,
             });

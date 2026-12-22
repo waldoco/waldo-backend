@@ -48,7 +48,7 @@ The sources that build that text:
 
 From `prompt/run-context.ts`, in order:
 1. The fixed cached base: instructions and the tool catalogue. It carries no per-owner text.
-2. The memory files (when `MEMORY_FILES` is on, as it is in staging), then the goals, the life-model summary, the told-today record, the time and zone, and quiet hours.
+2. The memory files, then the goals, the life-model summary, the told-today record, the time and zone, and quiet hours.
 3. Every new inbox fact since the last run, in order and unfiltered. A long backlog is paged at 50 per page (`INBOX_PAGE`) and says so.
 4. An inventory of what exists, each with the tool that reads it.
 

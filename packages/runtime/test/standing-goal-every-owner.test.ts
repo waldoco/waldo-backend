@@ -12,7 +12,7 @@ import { ensureSchema } from '../src/tracer/schema';
 import { skipBaselines } from './helpers/baseline-clock';
 
 // Every owner carries the standing goal, not only one who runs onboarding: an account from before the goal gets it on its next
-// loop run, in the notes page or, with memory files on, the notes file. A run that ends with nothing to send can still write to
+// loop run, in the notes file. A run that ends with nothing to send can still write to
 // its memory files first. Through the real owner object, with a scripted model: the calls prove the plumbing, not judgment.
 type Call = Readonly<{ name: string; arguments: string }>;
 const model = vi.hoisted(() => ({ script: [] as { name: string; arguments: string }[], requests: [] as string[] }));
@@ -57,13 +57,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 let n = 0;
-const existingAccount = (files: '0' | '1', work: (o: { state: DurableObjectState; runDue(): Promise<void>; runs(): string[] }) => Promise<void>, fresh = false) => account(files, work, fresh);
-const account = (files: '0' | '1', work: (o: { state: DurableObjectState; runDue(): Promise<void>; runs(): string[] }) => Promise<void>, fresh: boolean) => {
+const existingAccount = (work: (o: { state: DurableObjectState; runDue(): Promise<void>; runs(): string[] }) => Promise<void>, fresh = false) => account(work, fresh);
+const account = (work: (o: { state: DurableObjectState; runDue(): Promise<void>; runs(): string[] }) => Promise<void>, fresh: boolean) => {
   const name = `standing-goal-${n++}`;
   return runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     ensureSchema(state.storage);
     state.storage.kv.put('do_name', name);
-    const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TELEGRAM_ID: undefined, WALDO_OWNER_TIMEZONE: 'UTC', WALDO_TOOL_LOADER: 'harness', MEMORY_FILES: files });
+    const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TELEGRAM_ID: undefined, WALDO_OWNER_TIMEZONE: 'UTC', WALDO_TOOL_LOADER: 'harness' });
     const book = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
     let due = 0;
     const runDue = async () => {
@@ -86,35 +86,34 @@ const runPrompts = () => model.requests.filter(request => request.includes('This
 
 describe('the standing goal reaches every owner', () => {
   it('an existing owner whose notes lack the goal gets it on their next loop run, above what is there, once', async () => {
-    await existingAccount('0', async ({ state, runDue, runs }) => {
-      const notes = waldoNotesBook(state.storage.sql);
-      notes.write({ text: 'Prefers short replies before 9.', revision: 0, by: 'waldo', outside: false, at: new Date().toISOString() });
+    await existingAccount(async ({ state, runDue, runs }) => {
+      const files = memoryFiles(state.storage.sql), text = () => files.read('notes').lines.map(line => line.text).join('\n');
+      files.insert({ name: 'notes', read_revision: 0, lines: [{ text: 'Prefers short replies before 9.', by: 'waldo', outside: false }], written_by: 'waldo', reason: 'an earlier run', run_id: null, at: Date.now() });
       model.script = [call('end_run', { outcome: 'nothing_to_send', reason: 'nothing new' })];
       await runDue();
       expect(runs()).toHaveLength(1);
-      const text = notes.read().text;
-      expect(text.startsWith(KNOW_THE_OWNER)).toBe(true);
-      expect(text).toContain('Prefers short replies before 9.');
+      expect(text().startsWith(KNOW_THE_OWNER)).toBe(true);
+      expect(text()).toContain('Prefers short replies before 9.');
       expect(runPrompts()[0]).toContain('question that conclusion');
 
       model.requests = []; model.script = [call('end_run', { outcome: 'nothing_to_send', reason: 'nothing new' })];
       await runDue();
-      expect(notes.read().text.split(KNOW_THE_OWNER_MARK)).toHaveLength(2);
+      expect(text().split(KNOW_THE_OWNER_MARK)).toHaveLength(2);
     });
   });
 
-  it('a goal seeded by onboarding before these principles is brought up to date', async () => {
-    await existingAccount('0', async ({ state, runDue }) => {
+  it('a goal the old notes page carried from before these principles is brought up to date in the notes file', async () => {
+    await existingAccount(async ({ state, runDue }) => {
       const notes = waldoNotesBook(state.storage.sql);
       notes.write({ text: `${EARLIER_GOAL}\n\nPriya owes the lease reply.`, revision: 0, by: 'waldo', outside: false, at: new Date().toISOString() });
       model.script = [call('end_run', { outcome: 'nothing_to_send', reason: 'nothing new' })];
       await runDue();
-      expect(notes.read().text).toBe(`${KNOW_THE_OWNER}\n\nPriya owes the lease reply.`);
+      expect(memoryFiles(state.storage.sql).read('notes').lines.map(line => line.text).join('\n')).toBe(`${KNOW_THE_OWNER}\nPriya owes the lease reply.`);
     });
   });
 
-  it('with memory files on, the goal goes into the notes file, keeping the owner\'s lines', async () => {
-    await existingAccount('1', async ({ state, runDue }) => {
+  it('the goal goes into the notes file, keeping the owner\'s lines', async () => {
+    await existingAccount(async ({ state, runDue }) => {
       const files = memoryFiles(state.storage.sql);
       files.insert({ name: 'notes', read_revision: 0, lines: [{ text: 'Call mum on Sundays.', by: 'owner', outside: false }], written_by: 'owner', reason: 'r', run_id: null, at: Date.now() });
       model.script = [call('end_run', { outcome: 'nothing_to_send', reason: 'nothing new' })];
@@ -131,7 +130,7 @@ describe('how far back a run reads is the model\'s call', () => {
   // The goal asks for a deep first read and reading by need after it; no window is set in code. The scripted calls prove that
   // a first run may reach far back and that a later run is not made to: which one the model chooses is judged on traces.
   it('a fresh account\'s first run carries the first-read principle and may search far back; a later run need not search', async () => {
-    await existingAccount('0', async ({ runDue, runs }) => {
+    await existingAccount(async ({ runDue, runs }) => {
       model.script = [
         call('find_tools', { names: ['search_communication'] }), call('search_communication', { query: 'newer_than:365d' }),
         call('end_run', { outcome: 'nothing_to_send', reason: 'first read under way' }),
@@ -153,7 +152,7 @@ describe('how far back a run reads is the model\'s call', () => {
 
 describe('a quiet run still records what it learned', () => {
   it('a run that ends with nothing to send writes its open loops to a memory file in the same run', async () => {
-    await existingAccount('1', async ({ state, runDue, runs }) => {
+    await existingAccount(async ({ state, runDue, runs }) => {
       const files = memoryFiles(state.storage.sql);
       writeAsWaldo(files, { name: 'profile', read_revision: 0, content: 'Works from Pune.', reason: 'r', run_id: null, at: Date.now(), budgetTokens: 2000, outside: false });
       model.script = [

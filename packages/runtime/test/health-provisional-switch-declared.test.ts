@@ -204,11 +204,3 @@ describe('DEVICE_WEATHER in the Worker config', () => {
     expect(parsed.env.staging.vars.DEVICE_WEATHER).toBe('1');
   });
 });
-
-describe('MEMORY_FILES in the Worker config', () => {
-  // On in staging by owner ruling (1 Dec) before forget reaches memory_files; production stays off.
-  it('is on in staging and off in production; it needs no Supabase migration', () => {
-    expect(parsed.vars.MEMORY_FILES).toBe('0');
-    expect(parsed.env.staging.vars.MEMORY_FILES).toBe('1');
-  });
-});

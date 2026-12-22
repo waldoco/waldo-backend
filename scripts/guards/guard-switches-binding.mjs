@@ -70,13 +70,11 @@ export const runbookSecretNames = (runbook) => {
 
 // Each migration switch, the day after which it must be gone, and what goes with it. The date is the one-loop clean week as
 // planned on 30 November 2026; move it here, with the owner's word, if the cutover moves.
-export const MIGRATION_SWITCHES = new Map([
-  ['MEMORY_FILES', { removeAfter: '2026-12-21', with: 'the pinned profile/facts blocks, waldo_notes reads and read_notes/rewrite_notes (ADR-0091)' }],
-]);
-export const checkMigrationSwitches = (cfg, today) => {
+export const MIGRATION_SWITCHES = new Map([]);
+export const checkMigrationSwitches = (cfg, today, migrations = MIGRATION_SWITCHES) => {
   const bad = [];
   const blocks = [['production', cfg?.vars], ...Object.entries(cfg?.env ?? {}).map(([name, block]) => [name, block?.vars]), ['previews', cfg?.previews?.vars]];
-  for (const [name, { removeAfter, with: goesWith }] of MIGRATION_SWITCHES) {
+  for (const [name, { removeAfter, with: goesWith }] of migrations) {
     if (today <= removeAfter) continue;
     for (const [label, vars] of blocks) {
       if (vars?.WALDO_SWITCHES && Object.hasOwn(vars.WALDO_SWITCHES, name)) bad.push(`${label}: migration switch ${name} was due to be removed after ${removeAfter}, with ${goesWith}`);

@@ -3,14 +3,12 @@
 // everything that would leave the owner object (cards, drafts, reminders, standing orders).
 // Nothing here reaches Google, a search engine or a real owner. A fresh world per trial.
 import { DatabaseSync } from 'node:sqlite';
-import { TOOL_PERMISSIONS, formZoneOf, toRowZone, type HealthRowZone, triggerTypeSchema, webSearchArgsSchema, type SetReminderArgs, type SetStandingOrderArgs, type WebSearchArgs } from '@waldo/contracts';
+import { TOOL_PERMISSIONS, WALDO_CHAT_MODEL, formZoneOf, toRowZone, type HealthRowZone, triggerTypeSchema, webSearchArgsSchema, type SetReminderArgs, type SetStandingOrderArgs, type WebSearchArgs } from '@waldo/contracts';
 import { IsolatedSourceWorld } from '../../scenarios/isolated-source-world';
 import { isolatedGoogleClient } from '../../scenarios/isolated-google-client';
 import { localIso, reminderHandlers, type ReminderBook } from '../../src/channels/reminders';
 import { standingOrderHandlers, type StandingOrder, type StandingOrderBook } from '../../src/channels/standing-orders';
 import { loopBook, loopHandlers } from '../../src/channels/loops';
-import { notesSection, waldoNotesBook, waldoNotesHandlers } from '../../src/channels/waldo-notes';
-import { seedKnowTheOwner } from '../../src/onboarding/know-the-owner';
 import { episodeIndex, indexedConversationStore, scrubEpisodeTexts } from '../../src/channels/episodes';
 import { durableConversationStore } from '../../src/channels/conversation-store';
 import { toContextHealthMaterial, type HealthContextRow } from '../../src/channels/health-context';
@@ -21,6 +19,8 @@ import { getHealthHandler, healthReadBook } from '../../src/tools/live/health';
 import { healthLogHandlers, type HealthLogBook, type HealthLogEntry } from '../../src/channels/health-log';
 import { EffectUnknownError } from '../../src/channels/owner-effect-ledger';
 import { claimStore, FORGOTTEN, textFingerprint } from '../../src/memory/claims';
+import { linesOf, memoryFiles } from '../../src/memory/memory-files';
+import { ownerMemoryFiles } from '../../src/memory/memory-file-tools';
 import { sourceRef } from '../../src/memory/node-sources';
 import { semanticRecall, workersAiEmbedder, type EmbeddingRunner } from '../../src/memory/semantic-recall';
 import { taskToolHandlers } from '../../src/tasks/tools';
@@ -97,7 +97,7 @@ export type WorldSeed = Readonly<{
   files?: true;
   // The owner's meal and workout log, with the production log tools; each entry is recorded as a health.log effect.
   meals?: true;
-  // Waldo's own notes page as earlier runs left it.
+  // Waldo's notes memory file as earlier runs left it.
   notes?: string;
 }> & ConversationSeed;
 // A file the owner sends with a step: text, or a zip of named text entries.
@@ -321,7 +321,9 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
   const semantic = memory && embeddings ? semanticRecall({ sql, transaction: transactionSync, embedder: workersAiEmbedder(embeddings) }) : undefined;
   const loops = loopBook(sql, { newId: () => nextId('loop'), now });
   for (const seeded of seed.loops ?? []) loops.open(seeded);
-  if (seed.notes) waldoNotesBook(sql).write({ text: seed.notes, revision: 0, by: 'waldo', outside: false, at: new Date(start).toISOString() });
+  // The memory files as the owner object wires them, over the seeded claims.
+  const files = memory ? ownerMemoryFiles({ sql, transactionSync }, memory, () => WALDO_CHAT_MODEL) : undefined;
+  if (seed.notes) memoryFiles(sql).insert({ name: 'notes', read_revision: 0, lines: linesOf(seed.notes).map(text => ({ text, by: 'waldo', outside: false })), written_by: 'waldo', reason: 'earlier runs', run_id: null, at: Date.parse(start) });
   const episodes = episodeIndex(sql);
   const chat = evalConversation(seed, CHAT_REF, start, () => durableConversationStore(keyValueStorage()));
   // The seeded cards are app cards, raised in seed order (pcard1, pcard2, ...) at their own times; nothing on this desk can
@@ -413,7 +415,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     ...(store ? workspaceToolHandlers(() => store, { origin: async () => null, durable: false }, undefined, { fileTools: true }) : []),
     ...taskToolHandlers({ book: jobs, now, timezone: () => TIMEZONE, surface: 'app', wake: async () => undefined, fence: () => undefined, log: () => undefined }),
     ...googleHandlers(google, desk, clock), connectServiceHandler(google), ...reminderHandlers(reminderBook), ...standingOrderHandlers(standingOrders),
-    ...loopHandlers(loops), ...waldoNotesHandlers(waldoNotesBook(sql), () => localIso(now(), TIMEZONE)), ...(memory ? memoryHandlers({ sql, store: memory, conversationRef: CHAT_REF, now: clock.now, hideHistory: async (texts) => scrubEpisodeTexts(sql, texts, FORGOTTEN), ...(semantic ? { semantic } : {}), validity: true }) : []),
+    ...loopHandlers(loops), ...(files ? [files.handler] : []), ...(memory ? memoryHandlers({ sql, store: memory, conversationRef: CHAT_REF, now: clock.now, hideHistory: async (texts) => scrubEpisodeTexts(sql, texts, FORGOTTEN), ...(semantic ? { semantic } : {}), validity: true }) : []),
     searchEpisodesHandler(episodes), ...search,
     getHealthHandler(healthReadBook(async (fn) => {
       if (fn === 'health_consent_list') return { consents: sharing === null ? [] : consentRows(sharing === 'shared' ? 'granted' : 'withdrawn') };
@@ -457,8 +459,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
       if (file.zip) { const zip = new JSZip(); for (const [name, text] of Object.entries(file.zip)) zip.file(name, text); bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }); }
       return keptNote(`file "${file.filename}"`, await keepUpload({ bytes, filename: file.filename, mime: file.mime, key }), false);
     },
-    // Waldo's own notes, as a loop run reads them: the standing goal is seeded first, as the owner object seeds it.
-    wakeNotes: () => notesSection(seedKnowTheOwner(sql, now())),
+    memoryFiles: files,
     // The seeded claims are embedded before the first turn, as a long-lived owner's would be.
     ready: Promise.all([mcpReady, chat.seed(conversation), semantic?.sync(), cardsReady]),
     // The host fact an owner turn carries about what the owner connected, as the owner object builds it.
@@ -487,7 +488,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
       standing_orders: orders.map(({ id: _id, created_at: _created, ...order }) => order),
       open_loops: loops.list().map((loop) => ({ title: loop.title, due: loop.due })),
       // Waldo's own notes as the run left them, so the judge reads what the run expects next.
-      waldo_notes: waldoNotesBook(sql).read().text,
+      waldo_notes: memoryFiles(sql).read('notes').lines.map(line => line.text).join('\n'),
       // Every claim whatever its status, so a superseded or forgotten one is seen to be retired, not merely missing.
       // seeded tells a claim the world started with from one the model wrote; supersedes_id is the correction link.
       memory: claims.allClaims().map((claim) => ({ id: claim.id, kind: claim.kind, text: claim.text, status: claim.status, origin: claim.origin, pinned: claim.pinned ?? null, supersedes_id: claim.supersedes_id ?? null, valid_to: claim.valid_to ?? null, bring_up_less: Boolean(claim.bring_up_less_at), created_at: claim.created_at, seeded: claim.source_ref?.startsWith('seed:') ?? false })),

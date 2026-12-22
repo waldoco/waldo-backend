@@ -10,8 +10,8 @@ import { forgetUntold, forgetWakeReasons, untoldBook } from '../src/tasks/loop-r
 // Owner ruling, 30 November 2026 (CONTEXT_SWEEP N44): a forget matches the forgotten words as whole words in any case, the one
 // matcher forget_memory uses for claims, never a substring: forgetting "Ann" leaves "annual" everywhere. Synthetic text only.
 const AT = '2026-11-30T10:00:00Z';
-const inDo = (name: string, work: (sql: SqlStorage) => void) =>
-  runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`forget-whole-words-${name}`)), async (_i, state) => work(state.storage.sql));
+const inDo = (name: string, work: (sql: SqlStorage, storage: DurableObjectStorage) => void) =>
+  runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`forget-whole-words-${name}`)), async (_i, state) => work(state.storage.sql, state.storage));
 
 describe('a forget matches whole words in every store, never a substring', () => {
   it('the changes not yet told', async () => {
@@ -45,16 +45,16 @@ describe('a forget matches whole words in every store, never a substring', () =>
   });
 
   it('the home card and Waldo\'s notes', async () => {
-    await inDo('card-notes', sql => {
+    await inDo('card-notes', (sql, storage) => {
       const card = homeCardBook(sql), notes = waldoNotesBook(sql);
       card.write({ card_id: 'home:1', text: 'The annual review is at 5.', written_at: 1, day: '2026-11-30', outside: false });
       notes.write({ text: 'Annual review prep is on track.', revision: 0, by: 'waldo', outside: false, at: AT });
       forgetHomeCard(sql, ['Ann']);
-      forgetWaldoNotes(sql, ['Ann'], AT);
+      forgetWaldoNotes(storage, ['Ann'], AT);
       expect(card.read()?.text).toBe('The annual review is at 5.');
       expect(notes.read().text).toBe('Annual review prep is on track.');
       forgetHomeCard(sql, ['annual review']);
-      forgetWaldoNotes(sql, ['ANNUAL REVIEW'], AT);
+      forgetWaldoNotes(storage, ['ANNUAL REVIEW'], AT);
       expect(card.read()).toBeNull();
       expect(notes.read().text).toBe('');
     });

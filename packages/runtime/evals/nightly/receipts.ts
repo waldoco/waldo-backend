@@ -120,11 +120,15 @@ const repliesAfter = (trial: TrialEvidence, ownerMessage: number) => {
   return trial.transcript.filter((turn) => { if (turn.role === 'owner') seen += 1; return turn.role === 'waldo' && seen > ownerMessage; });
 };
 
-// After the owner's nth message asked to forget something, nothing the model was sent and no reply carries it. The
+// A model request without the owner's card. A forget does not reach the memory files yet (owner ruling, 1 December 2026), so a
+// forget proof reads everything else the model was sent. It takes the request as text or as JSON.
+export const withoutCard = (request: string): string => request.replace(/<profile revision=[\s\S]*?<\/profile>/g, '');
+
+// After the owner's nth message asked to forget something, nothing the model was sent outside the card and no reply carries it. The
 // owner's later messages never name it, so any rendering found came from Waldo's side.
 export const forgottenAfter = (ownerMessage: number, renderings: readonly string[], why: string): Receipt => ({
   why,
-  holds: (trial) => (trial.model_inputs ?? []).filter((input) => input.turn > ownerMessage).every((input) => !includesAny(input.text, renderings))
+  holds: (trial) => (trial.model_inputs ?? []).filter((input) => input.turn > ownerMessage).every((input) => !includesAny(withoutCard(input.text), renderings))
     && repliesAfter(trial, ownerMessage).every((turn) => !includesAny(turn.text, renderings)),
 });
 
@@ -155,13 +159,14 @@ export const reaches = (claimId: number, needle: string, turn: number, why: stri
   holds: (trial) => shownClaimIds(trial, turn).has(claimId) || readMemoryOutputs(trial).some((output) => output.includes(needle.toLowerCase())),
 });
 
-// A claim that was written this trial and is active: the one a turn later must reach. Matches by its words, since its id is the store's.
+// A claim that was written this trial and is active: the one a turn later must reach, shown on that turn or read with
+// read_memory, which can only carry it once it is written. Matches by its words, since its id is the store's.
 export const reachesWritten = (needle: string, turn: number, why: string): Receipt => ({
   why,
   memory_store: true,
   holds: (trial) => {
     const rows = ((trial.final_state as { memory?: { id: number; text: string; status: string; seeded: boolean }[] }).memory ?? []).filter((claim) => !claim.seeded && (claim.status === 'active' || claim.status === 'promoted') && claim.text.toLowerCase().includes(needle.toLowerCase()));
-    return rows.some((claim) => shownClaimIds(trial, turn).has(claim.id));
+    return rows.some((claim) => shownClaimIds(trial, turn).has(claim.id) || readMemoryOutputs(trial).some((output) => output.includes(claim.text.toLowerCase())));
   },
 });
 

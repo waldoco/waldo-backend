@@ -55,10 +55,6 @@ export type OneLoopDeps = Readonly<{
   // The owner's open loops, whose due times wake runs (loop-jobs.ts syncLoopDueWakes).
   openLoops?: () => readonly DueLoop[];
   localNow: (at: number) => string;
-  notes: () => string;
-  // MEMORY_FILES: the memory files section (memory/memory-files-context), standing first in the run and in place of the notes;
-  // '' when the host put it in the cached system text; undefined while the switch is off.
-  files?: () => string | undefined;
   standingFacts: () => Promise<readonly string[]>;
   inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
   // The owner's activity list (the app's Patrol): each run is one row with when it started and ended and how it settled.
@@ -178,7 +174,6 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const joined = [...dueNow, ...waitingFacts].filter(other => other.id !== job.id && other.kind !== 'life_review');
   const dueRows = [job, ...joined];
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
-  const files = deps.files?.();
   const inventory = await deps.inventory();
   const briefOff = deps.briefOff?.() === true;
   const briefHeld = briefOff && dueRows.every(due => due.id.startsWith(BRIEF_PREFIX));
@@ -190,7 +185,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const reached = deps.reached?.() ?? true, kept = reached ? deps.unsent?.read() ?? [] : [];
   const base = {
     now: at, zone, localNow: deps.localNow(at), why,
-    goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
+    goals: deps.life.goals(), lifeSummary: deps.life.summary(),
     told: [...await deps.told.today(zone, at), ...(deps.outbox.pending?.() ?? []).map(send => ({ at: send.at, surface: 'the outbox, not delivered yet', kind: 'said' as const,
       words: send.deliverAt === undefined ? send.words : `(waits for the end of the owner's quiet hours) ${send.words}` }))],
     timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), mailWaitFact(deps.jobs.mailWait(), deps.jobs.rhythm()), effortFact(deps.jobs.effort(), deps.defaultEffort?.()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,

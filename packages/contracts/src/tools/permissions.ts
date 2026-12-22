@@ -165,10 +165,6 @@ export const toolNameSchema = z.enum([
   'end_run',
   // flag_stranger_content: the model flags someone else's text as malicious; sends and outside look-ups then wait on the owner.
   'flag_stranger_content',
-  // read_notes/rewrite_notes: Waldo's own page of what it is watching, concluded and expects next; every general wake reads it
-  // first and rewrites it last, and the owner reads and corrects it in chat.
-  'read_notes',
-  'rewrite_notes',
   // memory_files: Waldo's memory files, the four core ones and the topic files it keeps (view, write, create, rename, retire),
   // every write a revision; owner lines are kept and only the owner's own turn adds one.
   'memory_files',
@@ -349,8 +345,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'offer_replies',
     'end_run',
     'flag_stranger_content',
-    'read_notes',
-    'rewrite_notes',
     'memory_files',
     'join_life_model',
     'write_home_card',

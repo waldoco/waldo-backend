@@ -85,7 +85,7 @@ describe('dosing fence on the loop speak', () => {
       const jobs = loopJobs(sql, new Scheduler(sql, state.storage, { ...productionDeps(), now: () => T0 }), () => T0);
       const deps: OneLoopDeps = {
         jobs, lease: runLease(sql, () => T0), inbox: memoryInbox(), told: memoryToldToday(), outbox,
-        life: { summary: () => '', goals: () => '' }, now: () => T0, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
+        life: { summary: () => '', goals: () => '' }, now: () => T0, zone: () => ZONE, localNow: () => '2026-11-30T07:00',
         standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
         run: async () => sends('Morning. Your Metformin 500 mg is due with breakfast.'), record: () => {}, newId: () => 'l1',
         medicineLabels: async () => ['Metformin 500 mg'],
@@ -102,7 +102,7 @@ describe('dosing fence on the loop speak', () => {
       const jobs = loopJobs(sql, new Scheduler(sql, state.storage, { ...productionDeps(), now: () => T0 }), () => T0);
       const deps: OneLoopDeps = {
         jobs, lease: runLease(sql, () => T0), inbox: memoryInbox(), told: memoryToldToday(), outbox,
-        life: { summary: () => '', goals: () => '' }, now: () => T0, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
+        life: { summary: () => '', goals: () => '' }, now: () => T0, zone: () => ZONE, localNow: () => '2026-11-30T07:00',
         standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
         run: async () => sends('I am here. Are you safe right now?'), record: () => {}, newId: () => 'c1',
         crisis: { crisisOf: () => 'self_harm' }, locale: () => null,
@@ -123,7 +123,7 @@ describe('dosing fence on the loop speak', () => {
       let n = 0;
       const deps: OneLoopDeps = {
         jobs, lease: runLease(sql, () => now.t), inbox: memoryInbox(), told: memoryToldToday(), outbox,
-        life: { summary: () => '', goals: () => '' }, now: () => now.t, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
+        life: { summary: () => '', goals: () => '' }, now: () => now.t, zone: () => ZONE, localNow: () => '2026-11-30T07:00',
         standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
         run: async (_t, text) => { prompts.push(text); return sends('Take 400 mg of magnesium tonight.'); },
         record: row => { rows.push(row); }, newId: () => String(++n),

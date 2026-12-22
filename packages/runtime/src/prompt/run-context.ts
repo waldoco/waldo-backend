@@ -4,7 +4,7 @@ import { localDay, zonedMinute, type DueLoop, type LoopJob } from '../tasks/loop
 
 // What every run sees, and nothing chosen for it. The fixed base (instructions, catalogue) is cached and never
 // carries per-owner text; everything below is the run's own message, after the cache marker:
-//   standing files: goals, Waldo's notes and the life-model summary, the told-today record, the time and zone, facts such
+//   standing files: goals and the life-model summary (the memory files are in the cached system text), the told-today record, the time and zone, facts such
 //   as night and the owner's quiet hours;
 //   every new inbox fact since the last run, in order, unfiltered (a long backlog is paged and says so, never dropped);
 //   what's ahead: the rest of today and the coming days as pointers to their reads;
@@ -15,10 +15,7 @@ export type InventoryLine = Readonly<{ what: string; count: number | null; read_
 export type RunContextInput = Readonly<{
   now: number; zone: string; localNow: string;
   why: string;
-  goals: string; notes: string; lifeSummary: string;
-  // MEMORY_FILES: the memory files section (memory/memory-files-context). Given, it stands first and replaces "Your notes"
-  // (notes.md holds them); '' when the host already put the files in the cached system text. Absent, the text is as before.
-  files?: string;
+  goals: string; lifeSummary: string;
   told: readonly ToldEntry[];
   facts: readonly InboxFact[];
   // Where the shown page ended when more facts wait; null when this run shows every new fact.
@@ -107,7 +104,6 @@ export const runMomentText = (input: RunContextInput): string => {
     ? input.timers.map(job => `- ${job.id} at ${job.due_at === null ? "unset" : time(job.due_at, input.zone)} (${job.set_by}): ${job.note}`).join('\n')
     : '- none';
   return [
-    input.files ?? '',
     `Now: ${input.localNow} (${input.zone}). This run: ${input.why}`,
     input.standingFacts.length ? `Facts:\n${input.standingFacts.map(line => `- ${line}`).join('\n')}` : '',
     `Told today (check each against the time now: a moment that has passed is closed, never raised again as still ahead; say what changed instead):\n${told}`,
@@ -118,12 +114,11 @@ export const runMomentText = (input: RunContextInput): string => {
   ].filter(Boolean).join('\n\n');
 };
 
-// What changes rarely from one run to the next: goals, Waldo's notes where no memory files carry them, the life model summary
+// What changes rarely from one run to the next: goals, the life model summary
 // and how a run ends. A run carries it at the end of its system prompt, ahead of the history, so it is read back from the
 // cache while it holds still; the moment (runMomentText) follows the history.
-export const runStandingText = (input: Pick<RunContextInput, 'goals' | 'notes' | 'lifeSummary' | 'files'>): string => [
+export const runStandingText = (input: Pick<RunContextInput, 'goals' | 'lifeSummary'>): string => [
   `Goals:\n${input.goals || '- none set'}`,
-  input.files === undefined ? `Your notes:\n${input.notes || '- none'}` : '',
   input.lifeSummary,
   OUTCOME_INSTRUCTION,
 ].filter(Boolean).join('\n\n');

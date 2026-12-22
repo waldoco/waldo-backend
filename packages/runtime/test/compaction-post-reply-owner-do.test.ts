@@ -1,3 +1,4 @@
+import { MEMORY_FILES_FLUSH } from '../src/prompt/messaging-behavior';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { withoutHostLabel } from '../src/conversation/compaction';
@@ -181,11 +182,11 @@ it('with the switch off, no compaction or flush call is made, no attempt is note
     off = await sentWith('compaction-post-reply-off', 'off');
     on = await sentWith('compaction-post-reply-on-first', 'on');
   } finally { Date.now = realNow; }
-  expect(off.requests.filter(request => request.system === COMPACTION_INSTRUCTION || request.response_format?.name === 'claim_ops')).toEqual([]);
+  expect(off.requests.filter(request => request.system === COMPACTION_INSTRUCTION || request.system === MEMORY_FILES_FLUSH || request.response_format?.name === 'claim_ops')).toEqual([]);
   expect(off.attempt).toBeUndefined();
   expect(off.summaries).toBe(0);
   // Before any summary exists the switch changes nothing the turn sends: the reply's history is byte for byte the same.
-  const reply = (requests: readonly Request[]) => JSON.stringify(requests.filter(request => request.response_format === undefined && request.system !== COMPACTION_INSTRUCTION).map(request => request.messages));
+  const reply = (requests: readonly Request[]) => JSON.stringify(requests.filter(request => request.response_format === undefined && request.system !== COMPACTION_INSTRUCTION && request.system !== MEMORY_FILES_FLUSH).map(request => request.messages));
   expect(reply(on.requests)).toBe(reply(off.requests));
   expect(on.summaries).toBe(1);
 });

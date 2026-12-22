@@ -42,7 +42,7 @@ const DAY = '2031-04-09';
 const NOW = Date.parse(`${DAY}T09:00:00Z`);
 const GAP_MS = 20 * 60_000;
 // The deployed staging worker's switches that shape a run's prompt (wrangler.jsonc env.staging).
-const STAGING = { WALDO_MODEL_PROVIDER: 'anthropic', WALDO_JOB_OUTCOME_ROWS: '1', MEMORY_FILES: '1', UNDOABLE_INWARD: '1', WALDO_STRONG_ROLES: '1', WALDO_TOOL_LOADER: 'harness' };
+const STAGING = { WALDO_MODEL_PROVIDER: 'anthropic', WALDO_JOB_OUTCOME_ROWS: '1', UNDOABLE_INWARD: '1', WALDO_STRONG_ROLES: '1', WALDO_TOOL_LOADER: 'harness' };
 
 beforeEach(() => {
   model.calls = []; model.speak = false;

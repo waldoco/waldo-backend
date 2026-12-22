@@ -13,7 +13,7 @@ import { COST_MONTH_KEY } from '../src/observability/cost-rollup';
 import { ensureSchema } from '../src/tracer/schema';
 import { withChatSafety } from '../src/conversation/safety-flag';
 import { homeCardBook } from '../src/channels/home-card';
-import { waldoNotesBook } from '../src/channels/waldo-notes';
+import { memoryFiles } from '../src/memory/memory-files';
 import { LLM_TOOL_TURNS_MAX, OPENAI_PROVIDER, OWNER_MODELS } from '@waldo/contracts';
 import { presenceAuthority } from './helpers/directory-presence';
 import { nothingToSend, sends } from './helpers/run-end';
@@ -21,11 +21,13 @@ import { peoplePassSettled } from './helpers/people-pass';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
 // a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
-const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', end: '', reply: 'Done.', chatFails: false, judge: null as null | ((sent: string) => string), chatTool: null as null | string, toolOutputs: [] as string[],
+const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'told_today', toolArgs: '{}', end: '', reply: 'Done.', chatFails: false, judge: null as null | ((sent: string) => string), chatTool: null as null | string, toolOutputs: [] as string[],
   answer: null as null | ((request: import('../src/llm/provider').LLMGatewayRequest, sent: string) => Record<string, unknown> | 'ceiling' | null) }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
+    const { isNotePass, notePassDone } = await import('./helpers/note-pass');
+    if (isNotePass(request.request)) return notePassDone(request.request.model);
     const sent = JSON.stringify(request);
     model.requests.push(sent);
     model.onCall?.(sent);
@@ -39,7 +41,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
       return { ok: true as const, data: { model: request.request.model, text: '', tool_calls: [{ call_id: 'h1', name: model.chatTool, arguments: '{}' }], input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
     }
     // A loop run's first call takes the scripted tool when there is one; its next ends the run with the scripted end_run call.
-    const first = model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1;
+    const first = model.toolFirst && sent.includes('This run:') && !sent.includes('told_today_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1;
     const ends = !first && sent.includes('This run:') && request.request.tools?.some(tool => tool.name === 'end_run');
     const call = first ? { call_id: 'c1', name: model.toolName, arguments: model.toolArgs } : ends ? { call_id: 'end', name: 'end_run', arguments: model.judge?.(sent) ?? model.end } : null;
     return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : call ? '' : model.reply, ...(call ? { tool_calls: [call] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
@@ -61,7 +63,7 @@ const DAY = '2031-03-12';
 const NOW = Date.parse(`${DAY}T05:00:00Z`);
 
 beforeEach(() => {
-  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes'; model.toolArgs = '{}'; mailRoute.doName = ''; model.end = SPEAK; model.reply = 'Done.'; model.chatFails = false; model.judge = null; model.chatTool = null; model.toolOutputs = []; model.answer = null;
+  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'told_today'; model.toolArgs = '{}'; mailRoute.doName = ''; model.end = SPEAK; model.reply = 'Done.'; model.chatFails = false; model.judge = null; model.chatTool = null; model.toolOutputs = []; model.answer = null;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -201,16 +203,16 @@ describe('a loop run past the tool rounds one request carries', () => {
       loopTurns.push(turns.length);
       if (turns.length > 0 && !first) first = turns[0]!.output;
       const done = loopTurns.length - 1;
-      if (done < rounds) return { tool_calls: [{ call_id: `r${done}`, name: 'read_notes', arguments: '{}' }] };
+      if (done < rounds) return { tool_calls: [{ call_id: `r${done}`, name: 'memory_files', arguments: '{"command":"view","path":"notes"}' }] };
       if (done === rounds) {
-        const id = /- read_notes \{\}: read_tool_output (\S+)/.exec(turns[0]!.output)?.[1];
+        const id = /- memory_files \{[^}]*\}: read_tool_output (\S+)/.exec(turns[0]!.output)?.[1];
         return { tool_calls: [{ call_id: 'back', name: 'read_tool_output', arguments: JSON.stringify({ id: id ?? 'none' }) }] };
       }
       readBack = turns.at(-1)!.output;
       return { tool_calls: [{ call_id: 'end', name: 'end_run', arguments: SPEAK }] };
     };
     const outcome = await drive('one-loop-past-the-rounds', false, false, false, state =>
-      void waldoNotesBook(state.storage.sql).write({ text: notes, revision: 0, by: 'waldo', outside: false, at: new Date(NOW).toISOString() }));
+      void memoryFiles(state.storage.sql).insert({ name: 'notes', read_revision: 0, lines: [{ text: notes, by: 'waldo', outside: false }], written_by: 'waldo', reason: 'an earlier run', run_id: null, at: NOW }));
     expect(outcome.job).toMatchObject({ status: 'done' });
     expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
     // The model summarised the rounds it set aside once, with the early read in what it was given.
@@ -237,7 +239,7 @@ describe('a loop run whose call the model\'s ceiling refuses', () => {
       if (turns.length === 3 && !aside) { refusals += 1; return 'ceiling'; }
       if (aside) retried = turns;
       calls += 1;
-      return { tool_calls: [calls <= 3 ? { call_id: `r${calls}`, name: 'read_notes', arguments: '{}' } : { call_id: 'end', name: 'end_run', arguments: SPEAK }] };
+      return { tool_calls: [calls <= 3 ? { call_id: `r${calls}`, name: 'memory_files', arguments: '{"command":"view","path":"notes"}' } : { call_id: 'end', name: 'end_run', arguments: SPEAK }] };
     };
     const outcome = await drive('one-loop-ceiling-refused');
     expect(refusals).toBeGreaterThan(0);
@@ -245,7 +247,7 @@ describe('a loop run whose call the model\'s ceiling refuses', () => {
     expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
     expect(retried.map(turn => turn.call.call_id)).toEqual(['r3']);
     expect(retried[0]!.output).toContain('Early rounds: read the notes three times.');
-    expect(retried[0]!.output).toMatch(/- read_notes \{\}: read_tool_output \S+/);
+    expect(retried[0]!.output).toMatch(/- memory_files \{[^}]*\}: read_tool_output \S+/);
   });
 });
 
@@ -257,11 +259,11 @@ describe('loop console lines', () => {
     try { await drive(name); } finally { spy.mockRestore(); }
     return lines.flatMap(line => { try { return [JSON.parse(line) as Record<string, unknown>]; } catch { return []; } });
   };
-  it('a successful run prints one run_end line with its composer phases, and no hop that succeeded', async () => {
+  it('a successful run prints one run_end line with its composer phases, then its note pass, and no other hop that succeeded', async () => {
     const lines = await printed('one-loop-console-ok', false);
     // Besides run_end, a run prints its loop_run_start line and one model_served line per model call; neither is a hop.
     const run = lines.filter(line => String(line.trace).startsWith('loop_') && line.hop !== undefined);
-    expect(run.map(line => line.hop)).toEqual(['run_end']);
+    expect(run.map(line => line.hop)).toEqual(['run_end', 'llm_memory_note', 'owner_note']);
     expect(lines.filter(line => line.event === 'loop_run_start')).toEqual([expect.objectContaining({ trace: run[0]!.trace, held: null })]);
     // Each model call names the run it served, so its cache split joins what started the run.
     const served = lines.filter(line => line.event === 'model_served');

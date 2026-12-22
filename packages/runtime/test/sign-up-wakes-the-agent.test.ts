@@ -7,7 +7,7 @@ import { HEALTH_INTAKE_KEY, HEALTH_REREAD_KEY } from '../src/onboarding/health-i
 import { SETUP_REDO_AT_KEY } from '../src/onboarding/report-gate';
 import { firstReport } from '../src/output/first-report';
 import { KNOW_THE_OWNER, KNOW_THE_OWNER_MARK } from '../src/onboarding/know-the-owner';
-import { waldoNotesBook } from '../src/channels/waldo-notes';
+import { memoryFiles } from '../src/memory/memory-files';
 import { loopJobs } from '../src/tasks/loop-jobs';
 import { loopBook } from '../src/channels/loops';
 import { Scheduler } from '../src/scheduler/multiplexer';
@@ -86,7 +86,7 @@ describe('creating a login starts the main agent', () => {
       model.script = [
         call('find_tools', { names: ['search_communication'] }), call('search_communication', { query: 'newer_than:30d' }), call('get_health', {}), call('query_calendar', {}),
         call('remember', { kind: 'routine', text: 'Signs up late in the evening', evidence_quote: 'created the account at night' }),
-        call('rewrite_notes', { text: `${KNOW_THE_OWNER}\n\nFirst pass: nothing connected yet; ask about mail and health.`, revision: 1 }),
+        call('memory_files', { command: 'write', path: 'notes', read_revision: 1, content: `${KNOW_THE_OWNER}\nFirst pass: nothing connected yet; ask about mail and health.`, reason: 'first pass' }),
         call('end_run', { outcome: 'silent', reason: 'first read done, nothing to say yet' }),
       ];
       await runDue(state, owner);
@@ -133,13 +133,13 @@ describe('creating a login starts the main agent', () => {
 
   it('onboarding run again on an existing account adds the goal to notes already written, once', async () => {
     await freshAccount(async ({ state, owner, start }) => {
-      const notes = waldoNotesBook(state.storage.sql);
-      notes.write({ text: 'Prefers short replies before 9.', revision: 0, by: 'waldo', outside: false, at: new Date().toISOString() });
+      const files = memoryFiles(state.storage.sql);
+      files.insert({ name: 'notes', read_revision: 0, lines: [{ text: 'Prefers short replies before 9.', by: 'waldo', outside: false }], written_by: 'waldo', reason: 'an earlier run', run_id: null, at: Date.now() });
       expect((await start('onboarding-rerun-1')).status).toBe(200);
       expect((await start('onboarding-rerun-2')).status).toBe(200);
       model.script = [call('end_run', { outcome: 'silent', reason: 'nothing new' })];
       await runDue(state, owner);
-      const text = notes.read().text;
+      const text = files.read('notes').lines.map(line => line.text).join('\n');
       expect(text.split(KNOW_THE_OWNER_MARK)).toHaveLength(2);
       expect(text).toContain('Prefers short replies before 9.');
       expect(text.startsWith(KNOW_THE_OWNER_MARK)).toBe(true);

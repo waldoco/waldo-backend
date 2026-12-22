@@ -1,8 +1,8 @@
-import type { WaldoNotes } from '@waldo/contracts';
 import { MEMORY_FILES_LEAD } from '../prompt/messaging-behavior';
 import { quoted } from '../prompt/turn-prompt';
 import { fence, pinnedIn, profileClaims, type Claim, type ClaimStore } from './claims';
 import { KNOW_THE_OWNER } from '../onboarding/know-the-owner';
+import { heldTopicsOf, holdsIn } from './forget-guard';
 import { linesOf, tokensOf, writeAsWaldo, type MemoryFile, type MemoryFileBudgets, type MemoryFiles, type MemoryLine } from './memory-files';
 
 // What every run sees of Waldo's memory files: the card (the profile file) whole, and the index, which names every other place
@@ -80,10 +80,10 @@ export const seedStandingFiles = (files: MemoryFiles, at: number): void => {
   }
 };
 
-// The seed, once per file, while it has no revision: profile.md from what the pinned blocks show today (pins in order, then
-// the newest unpinned notes; never a health note, which belongs in health.md), and notes.md from Waldo's notes
-// page. A note the owner stated or confirmed seeds as an owner line, so Waldo never rewrites the owner's words from inference;
-// one learned from outside content seeds as outside. health.md and constellation.md start empty: the runs fill them.
+// The seed, once, while the file has no revision: profile.md from what the pinned blocks show today (pins in order, then
+// the newest unpinned notes; never a health note, which belongs in health.md). A note the owner stated or confirmed seeds as an owner line, so Waldo never rewrites the owner's words from inference;
+// one learned from outside content seeds as outside. notes.md starts from the old notes page (channels/waldo-notes.ts), and
+// health.md and constellation.md start empty: the runs fill them.
 const ownersNote = (claim: Claim): boolean =>
   claim.origin === 'owner' || claim.source === 'stated' || claim.source === 'confirmed' || claim.verification_status === 'owner-grounded';
 const profileSeed = (store: ClaimStore): MemoryLine[] => {
@@ -99,13 +99,9 @@ const profileSeed = (store: ClaimStore): MemoryLine[] => {
   });
 };
 
-export const seedMemoryFiles = (files: MemoryFiles, store: ClaimStore, notes: WaldoNotes, at: number): void => {
-  if (files.read('profile').revision === 0) {
-    const lines = profileSeed(store);
-    if (lines.length) files.insert({ name: 'profile', read_revision: 0, lines, written_by: 'waldo', reason: 'seeded from the pinned memory blocks', run_id: null, at });
-  }
-  if (files.read('notes').revision === 0 && notes.text.trim()) {
-    const by = notes.written_by === 'owner' ? 'owner' as const : 'waldo' as const;
-    files.insert({ name: 'notes', read_revision: 0, lines: linesOf(notes.text).map(text => ({ text, by, outside: by === 'waldo' && notes.outside })), written_by: 'waldo', reason: 'seeded from Waldo\'s notes page', run_id: null, at });
-  }
+export const seedMemoryFiles = (files: MemoryFiles, store: ClaimStore, at: number): void => {
+  if (files.read('profile').revision !== 0) return;
+  // What a forget is still clearing is never seeded.
+  const held = holdsIn(heldTopicsOf(store)), lines = profileSeed(store).filter(line => !held(line.text));
+  if (lines.length) files.insert({ name: 'profile', read_revision: 0, lines, written_by: 'waldo', reason: 'seeded from the pinned memory blocks', run_id: null, at });
 };

@@ -41,7 +41,7 @@ describe('meeting prep through the one loop', () => {
       const deps: OneLoopDeps = {
         jobs: loopJobs(sql, scheduler, () => now), lease: runLease(sql, () => now), inbox: loopInboxPort(inbox), told: memoryToldToday(), outbox,
         life: { summary: () => 'People: Priya, product lead, works with the owner on pricing.', goals: () => '' },
-        now: () => now, zone: () => ZONE, localNow: () => '2026-11-30T07:31', notes: () => '', standingFacts: async () => [], inventory: () => [],
+        now: () => now, zone: () => ZONE, localNow: () => '2026-11-30T07:31', standingFacts: async () => [], inventory: () => [],
         consent: () => true, quietUntil: () => null, run: async (_trace, text, scope) => { prompts.push(`${scope.standing ?? ''}\n\n${text}`); return replies.shift() ?? nothingToSend('done'); },
         record: () => undefined, newId: () => String(++id),
       };

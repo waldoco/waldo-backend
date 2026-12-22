@@ -20,6 +20,8 @@ const model = vi.hoisted(() => ({ requests: [] as string[] }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
+    const { isNotePass, notePassDone } = await import('./helpers/note-pass');
+    if (isNotePass(request.request)) return notePassDone(request.request.model);
     model.requests.push(JSON.stringify(request));
     // A loop run ends with nothing to send.
     const ends = JSON.stringify(request).includes('This run:') && request.request.tools?.some(tool => tool.name === 'end_run');
