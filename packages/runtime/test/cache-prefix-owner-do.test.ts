@@ -48,6 +48,12 @@ const replyShapes = (): ReplyShape[] => exported.flatMap((body) => (JSON.parse(b
     return [Object.fromEntries([...at].flatMap(([key, text]) => key.startsWith(CONTEXT_PREFIX) ? [[key.slice(CONTEXT_PREFIX.length), text === 'true' || text === 'false' ? text === 'true' : Number(text)]] : []))] as ReplyShape[];
   }));
 
+// The text each item sends, without the cache marks, which move forward with the conversation and are no part of the prompt.
+const unmarked = (items: readonly unknown[]) => items.map((item) => {
+  const { content, ...rest } = item as { content?: unknown };
+  return { ...rest, content: Array.isArray(content) ? content.map((part) => (part as { text: string }).text).join('') : content };
+});
+
 it('each WhatsApp chat turn starts with the tools, system prompt and history the turn before it sent', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('cache-prefix')), async (_instance, state) => {
     exported.length = 0;
@@ -67,8 +73,8 @@ it('each WhatsApp chat turn starts with the tools, system prompt and history the
         expect.soft(after.tools, `tools, turn ${turn + 1}`).toEqual(before.tools);
         expect.soft(after.instructions, `system prompt, turn ${turn + 1}`).toBe(before.instructions);
         expect.soft(after.prompt_cache_key, `cache key, turn ${turn + 1}`).toBe(before.prompt_cache_key);
-        const history = before.input!.slice(0, -1);
-        expect.soft(after.input!.slice(0, history.length), `history, turn ${turn + 1}`).toEqual(history);
+        const history = unmarked(before.input!.slice(0, -1));
+        expect.soft(unmarked(after.input!.slice(0, history.length)), `history, turn ${turn + 1}`).toEqual(history);
         expect(after.input!.length).toBeGreaterThan(before.input!.length);
       }
       // Each reply call reports the size of each cache layer and that its history window did not move.
@@ -103,8 +109,8 @@ it('past its budget, a WhatsApp chat breaks the prefix on at most 2 of 9 turns',
       expect(later.every(Boolean)).toBe(true);
       let broken = 0;
       for (let turn = 1; turn < later.length; turn += 1) {
-        const history = later[turn - 1]!.input!.slice(0, -1);
-        if (JSON.stringify(later[turn]!.input!.slice(0, history.length)) !== JSON.stringify(history)) broken += 1;
+        const history = unmarked(later[turn - 1]!.input!.slice(0, -1));
+        if (JSON.stringify(unmarked(later[turn]!.input!.slice(0, history.length))) !== JSON.stringify(history)) broken += 1;
       }
       expect(broken).toBeLessThanOrEqual(2);
       expect(broken).toBeGreaterThan(0);

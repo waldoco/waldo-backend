@@ -42,7 +42,7 @@ import { JoinedConversationPath, type WindowedHistory } from '../conversation/jo
 import { turnRounds, type OwnerToolRounds } from '../conversation/turn-rounds';
 import { COMPACTION, COMPACTION_INSTRUCTION, withoutHostLabel, chainCarriesOutside, compactedHistory, compactionDue, compactionId, compactionPlan, compactionRow, liveCompaction, seedBasePlan, ownerRowsSince, planWithout, supersededCompaction, type CompactedStats, type CompactionFlush, type SpanMemory } from '../conversation/compaction';
 import { sanitise } from '../scribe/sanitiser';
-import { MODEL_UNREACHABLE_REPLY, ownerModelAccess, ownerModelGateway, ownerModels, ownerRoutePolicy, type OwnerModelAccess } from '../llm/owner-routes';
+import { MODEL_UNREACHABLE_REPLY, OWNER_CACHE_KEY, ownerModelAccess, ownerModelGateway, ownerModels, ownerRoutePolicy, type OwnerModelAccess } from '../llm/owner-routes';
 import { OWNER_TURN_CALL_TIMEOUT_MS, toolRoundsFor, turnDeadlineFor, withCallDeadline } from '../llm/time-budget';
 import { modelCost, usageAnomalous, usageOf } from '../llm/pricing';
 import { InMemoryCircuitBreaker, ModelUnavailableError, modelDownReason, observedBreaker, RuntimeLLMProvider, TurnSanitiseMemo, type LLMGatewayAdapter, type RouteSpendState } from '../llm/provider';
@@ -297,7 +297,7 @@ export const createOwnerResponder = (
   const assertFresh = async () => { privateRunScope?.admit(); await context?.assertFresh(); await skills?.admission?.assertFresh(); await backgroundCurrent?.(); privateRunScope?.admit(); };
   const ownerId = invocation.verified_authority.principal_ref;
   const CANARIES = newSessionCanaryTokens();
-  const cacheKey = `waldo:${ownerId}`;
+  const cacheKey = OWNER_CACHE_KEY;
   let traceId = '';
   // A run's reply calls, summed for its run-end report and taken when the run ends; capped so traces never read cannot pile up.
   const runSpend = new Map<string, RunSpend>();
@@ -347,7 +347,7 @@ export const createOwnerResponder = (
   const policy = ownerRoutePolicy(model, model, access);
   // Waldo's own work past the month's spend line: the auxiliary model as the run's main model, so it keeps the provider cache
   // and the full output room.
-  const smallPolicy = ownerRoutePolicy(auxiliaryModel, auxiliaryModel, access);
+  const smallPolicy = ownerRoutePolicy(auxiliaryModel, model, access, true);
   // WALDO_STRONG_ROLES: every run that writes the owner's memory (flush, nightly, sources, migration, welcome, constellation)
   // runs on the chat model, and the day plan does too, at PLANNING_EFFORT. A background job's caller says which of its runs
   // decide or plan (prompt's ownerModel). Thread titles, progress notes, reactions and compaction stay on the auxiliary

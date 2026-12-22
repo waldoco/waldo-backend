@@ -178,9 +178,11 @@ export function canonicalOwnerConversationStore(storage: CanonicalHistoryStorage
         const entry = valid.get(at);
         if (!entry) { walk.done = exhausted; return; }
         walk.walked.add(at);
-        if (!walk.owner && entry.role === 'user') { walk.owner = true; walk.counted = 0; }
+        const newest = !walk.owner && entry.role === 'user';
+        if (newest) { walk.owner = true; walk.counted = 0; }
         const message = conversationModelMessages([entry])[0];
-        walk.counted += message ? estimateMessageTokens(message) : 0;
+        // The newest owner message is the one being answered on a retry, and the window never counts it.
+        walk.counted += message && !newest ? estimateMessageTokens(message) : 0;
         const until = compaction.enabled ? coveredBy.get(entry.chatId) ?? null : null;
         if (until !== null ? at === until || covered.has(at) || walk.counted > SUMMARY_TAIL_BUDGETS * compaction.budgetTokens : walk.counted > compaction.budgetTokens) walk.done = true;
         else walk.at = entry.parentId;

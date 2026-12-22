@@ -90,25 +90,31 @@ const ownerStep = (model: ModelName, chat: boolean): GatewayStep & { max_tokens:
   ? { provider: ANTHROPIC_PROVIDER, model, cache: 'anthropic_native', max_tokens: 16_000 }
   : { provider: PROVIDER_OF[model], model, cache: 'none', max_tokens: 4096 };
 
+// One cache key for every owner: OpenAI keeps the cache apart by key, and every owner's request begins with the same tools and
+// instructions. An owner's own text and history match only a request that repeats them byte for byte.
+export const OWNER_CACHE_KEY = 'waldo:owners';
+
 // The floor of the owner's own turns, read when no provider could answer.
 export const MODEL_UNREACHABLE_REPLY = "I can't reach my model right now. I've kept your message and will answer as soon as I can.";
 
 // Every owner-path route: its model, then the other provider when its key is deployed, then the floor. Without a usable
 // key the route has no fallback step at all, so nothing counts it as a provider ahead and the route is exactly the
 // single-provider route. A call on the responder's chat model falls to the other provider's chat model; every other call
-// (side jobs on the auxiliary model) falls to the other provider's small model.
+// (side jobs on the auxiliary model) falls to the other provider's small model. `small` is Waldo's own work past the spend
+// line: the auxiliary model takes the main model's step (its cache and output room) and still falls to the small model, so an
+// outage of one provider never moves that work back to a full-price model.
 //
 // The floor stays 'template' on every route: the routes run under the user_message trigger, and the routing contract
 // keeps user-facing triggers on the template (ADR-0069 §4). Only the owner's own reply passes a renderTemplate, so a side
 // job that exhausts its route fails as template_unavailable and its caller treats that as deferred work.
-export const ownerRoutePolicy = (primary: ModelName, chatModel: ModelName, access: OwnerModelAccess): RoutingPolicy => {
-  const chat = primary === chatModel;
+export const ownerRoutePolicy = (primary: ModelName, chatModel: ModelName, access: OwnerModelAccess, small = false): RoutingPolicy => {
+  const chat = small || primary === chatModel;
   const second = otherProvider(PROVIDER_OF[primary] === ANTHROPIC_PROVIDER ? ANTHROPIC_PROVIDER : OPENAI_PROVIDER);
   return routingPolicySchema.parse({
     routes: [{
       trigger: 'user_message',
       primary: ownerStep(primary, chat),
-      fallback: validModelCredential(keyOf(access, second)) ? [ownerStep(chat ? OWNER_MODELS[second].chat : OWNER_MODELS[second].auxiliary, chat)] : [],
+      fallback: validModelCredential(keyOf(access, second)) ? [ownerStep(chat && !small ? OWNER_MODELS[second].chat : OWNER_MODELS[second].auxiliary, chat)] : [],
       floor: 'template',
     }],
     escalation: [],

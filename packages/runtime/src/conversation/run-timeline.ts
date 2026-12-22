@@ -3,8 +3,9 @@ import { compactedHistory, type CompactionSettings } from './compaction';
 import type { ConversationStore } from '../channels/conversation-store';
 
 // A run Waldo starts reads the owner's own chain: what they said on every surface, what Waldo answered and what reached them
-// from earlier runs, with that chain's summary and the window the owner's last turn cut. It writes none of it, and never
-// moves the window or compacts the chain: the owner's turns own both. The run's own rows (its prompt, as a stub, and its draft)
+// from earlier runs, with that chain's summary and the window the owner's last turn cut. It writes none of it and
+// never compacts the chain. When it has to cut the window it keeps where it cut, as a turn does: otherwise, while the owner is
+// quiet, every run would cut at a new row and the provider would read none of the history back from its cache. The run's own rows (its prompt, as a stub, and its draft)
 // stay in the store runs have always written, so a retried job still finds its saved reply; there each run's rows hang off
 // the run's rows before it, never off a row of the owner's chain.
 //
@@ -17,6 +18,7 @@ export const runOnOwnerChain = (own: ConversationStore, owner: ConversationStore
   return {
     ...(owner.compaction ? { compaction: owner.compaction } : {}),
     ...(owner.windowStart ? { windowStart: owner.windowStart } : {}),
+    ...(owner.noteWindowStart ? { noteWindowStart: owner.noteWindowStart } : {}),
     ...(owner.recalls ? { recalls: owner.recalls } : {}),
     async load() {
       const [mine, theirs] = await Promise.all([own.load(), owner.load()]);

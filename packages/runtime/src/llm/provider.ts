@@ -171,6 +171,14 @@ export const providerErrorLabel = (value: unknown): string | undefined => {
   return label === '' ? undefined : label;
 };
 
+// A provider whose account has run out of paid room: its spend limit is reached or its credit is gone. It refuses every call
+// until someone raises the limit, as a refused key does, so it fails as auth_failed under this label. Anthropic sends it as a
+// plain 400 whose message alone tells it from a malformed request, so the message is matched here and never kept.
+export const SPEND_LIMIT_REACHED = 'spend_limit_reached';
+const SPEND_LIMIT_TYPES: ReadonlySet<string> = new Set(['billing_error', 'insufficient_quota', 'billing_hard_limit_reached']);
+export const spendLimitReached = (type: unknown, message: string): boolean =>
+  (typeof type === 'string' && SPEND_LIMIT_TYPES.has(type)) || /reached your specified (?:workspace )?API usage limits|credit balance is too low/i.test(message);
+
 export type LLMGatewayResult = Extract<AdapterResult<LLMResponse>, { ok: true }> | GatewayFailure;
 
 export interface LLMGatewayAdapter {
@@ -264,6 +272,8 @@ export type LLMAttempt =
       context: LLMContextMode;
       fallback_step: GatewayAttemptFallbackStep;
       code: ErrorCode;
+      // The provider's own error label (providerErrorLabel), for what must tell one refusal from another.
+      error_type?: string;
       // What the provider still billed for this attempt, priced at this attempt's own model, or at billed_model when the
       // reply came from a different model than the one asked for.
       spent?: SpentTokens;
@@ -637,7 +647,7 @@ export class RuntimeLLMProvider {
       if (!gatewayResult.ok) {
         lastDetail = gatewayResult.error;
         if (PROVIDER_HEALTH_CODES.has(gatewayResult.code) && !gatewayResult.firstTokenLate) this.circuitBreaker.recordFailure(plan.step.provider);
-        attempts.push(failure(plan, gatewayResult.code, gatewayResult.spent));
+        attempts.push({ ...failure(plan, gatewayResult.code, gatewayResult.spent), ...(gatewayResult.errorType === SPEND_LIMIT_REACHED ? { error_type: SPEND_LIMIT_REACHED } : {}) } as LLMAttempt);
         const failedFor = { code: gatewayResult.code, detail: gatewayResult.error, ...failedWire(gatewayResult) };
         if (gatewayResult.code !== 'invalid_args') logFailedAttempt(plan, failedFor, Date.now() - sentAt, fallbackAhead());
         if (gatewayResult.code === 'invalid_args') {

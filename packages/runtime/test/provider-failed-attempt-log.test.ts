@@ -49,6 +49,24 @@ describe('a failed provider attempt is logged with its reason', () => {
     expect(lines[0]!.latency_ms).toEqual(expect.any(Number));
   });
 
+  // Anthropic sends a reached spend limit as a plain 400 whose message alone names it.
+  it('a reached spend limit is told apart from a malformed request, opens the refused-provider incident, and keeps the message out of the log', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const limit = (message: string) => () => { throw Anthropic.APIError.generate(400, { type: 'error', error: { type: 'invalid_request_error', message } }, undefined, new Headers()); };
+    for (const message of ['You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.', 'Your credit balance is too low to access the Anthropic API.']) {
+      warn.mockClear();
+      const result = await new RuntimeLLMProvider({ gateway: gatewayWith(limit(message)) }).complete(request(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL), ctx());
+      expect(result.ok).toBe(true);
+      expect(result.attempts[0]).toMatchObject({ outcome: 'failure', code: 'auth_failed', error_type: 'spend_limit_reached' });
+      expect(failedLines(warn)).toEqual([expect.objectContaining({ code: 'auth_failed', status: 400, error_type: 'spend_limit_reached', fallback_follows: true })]);
+      expect(JSON.stringify(failedLines(warn))).not.toMatch(/regain|credit balance/);
+    }
+    warn.mockClear();
+    const malformed = await new RuntimeLLMProvider({ gateway: gatewayWith(limit('messages.0: text content blocks must be non-empty')) }).complete(request(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL), ctx());
+    expect(malformed.attempts[0]).toMatchObject({ code: 'invalid_args' });
+    expect(malformed.attempts[0]).not.toHaveProperty('error_type');
+  });
+
   it('the line never carries the prompt, the key, a header or the provider\'s message', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await new RuntimeLLMProvider({ gateway: gatewayWith(apiError(401, 'authentication_error')) }).complete(request(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL), ctx());

@@ -88,13 +88,15 @@ describe('the stepped window', () => {
     expect(tooOld.stats.estimated_tokens).toBeLessThanOrEqual(afterCut);
   });
 
-  it('a newest message over half the budget still keeps the older rows that fit beside it', () => {
+  // The newest message is the one being answered: a run that brings a whole mail must read the history a short one reads.
+  it('the newest message is kept whole and never costs the history a row, whatever its size', () => {
     const tree = grow(new ConversationTree(), 1, 6);
-    tree.append(row('u7', 'a6', 'user', 'x'.repeat(2_400)));
-    const view = turn(tree, 'u7');
-    expect(view.messages.length).toBeGreaterThan(1);
-    expect(view.stats.estimated_tokens).toBeLessThanOrEqual(stepped.budgetTokens);
-    expect(view.messages.at(-1)!.content).toHaveLength(2_400);
+    tree.append(row('short', 'a6', 'user', 'Hi.'));
+    tree.append(row('long', 'a6', 'user', 'x'.repeat(8_000)));
+    const [short, long] = [turn(tree, 'short'), turn(tree, 'long')];
+    expect(long.messages.at(-1)!.content).toHaveLength(8_000);
+    expect(long.messages.length).toBeGreaterThan(1);
+    expect(long.messages.slice(0, -1)).toEqual(short.messages.slice(0, -1));
   });
 
   it('names the row its view starts with: the summary when one leads, otherwise the first row kept', () => {
@@ -106,14 +108,6 @@ describe('the stepped window', () => {
     tree.append(summary);
     grow(tree, 7, 7);
     expect(turn(tree, 'a7', undefined, settings).stats.head).toBe(summary.id);
-  });
-
-  it('always keeps the newest message, even when it alone is over the budget', () => {
-    const tree = grow(new ConversationTree(), 1, 3);
-    tree.append(row('u4', 'a3', 'user', 'x'.repeat(8_000)));
-    const view = turn(tree, 'u4');
-    expect(view.messages).toHaveLength(1);
-    expect(view.stats.from).toBe('u4');
   });
 
   it('with a live summary the summary leads and only the rows after it step', () => {
