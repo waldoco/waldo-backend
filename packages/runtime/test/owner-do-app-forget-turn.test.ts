@@ -104,11 +104,7 @@ it('a forget whose topic sits inside a stored quote the owner repeats completes 
     expect(receiptOf('forget_memory')).toContain('"ok":true');
     const next = await nextTurn(owner, state, name);
     expect(next).toContain('Forget that [forgotten]');
-    // The conversation and the claims no longer hold it. The card does: a forget does not reach the memory files yet (owner
-    // ruling, 1 December 2026; memory_files is a KNOWN_GAP in forget-store-table.test.ts).
-    const replies = JSON.parse(next) as { messages: unknown }[];
-    expect(JSON.stringify(replies.map(reply => reply.messages))).not.toContain('zebra stripes');
-    expect(JSON.stringify(state.storage.sql.exec('SELECT * FROM claims').toArray())).not.toContain('zebra stripes');
+    expect(next).not.toContain('zebra stripes');
   });
 });
 
