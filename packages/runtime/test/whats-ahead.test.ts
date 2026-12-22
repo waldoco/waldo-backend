@@ -45,7 +45,7 @@ describe("what's ahead", () => {
 
   it('stands as its own section of the run message', () => {
     const now = zonedMinute('2026-12-02', 600, 'UTC');
-    const text = runContextText({ now, zone: 'UTC', localNow: '2026-12-02T10:00', why: 'Heartbeat.', goals: '', notes: '', lifeSummary: '', told: [], facts: [], nextCursor: null,
+    const text = runContextText({ now, zone: 'UTC', localNow: '2026-12-02T10:00', why: 'Heartbeat.', goals: '', lifeSummary: '', told: [], facts: [], nextCursor: null,
       timers: [], standingFacts: [], inventory: CALENDARS, ahead: whatsAhead({ now, zone: 'UTC', inventory: CALENDARS }) });
     expect(text).toContain("What's ahead (the rest of today and the next 7 days; nothing here is read yet):\n- Calendar: query_calendar");
   });

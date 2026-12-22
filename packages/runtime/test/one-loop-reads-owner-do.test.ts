@@ -8,7 +8,7 @@ import { inboxStore } from '../src/inbox/store';
 import { loopBook } from '../src/channels/loops';
 import { homeCardBook } from '../src/channels/home-card';
 import { KNOW_THE_OWNER } from '../src/onboarding/know-the-owner';
-import { waldoNotesBook } from '../src/channels/waldo-notes';
+import { memoryFiles } from '../src/memory/memory-files';
 import { reminderBook } from '../src/channels/reminders';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
@@ -175,16 +175,16 @@ describe('a loop run inside the owner\'s quiet hours', () => {
     const said = 'Three arrivals this evening; nothing needs you before morning.';
     let notes = '', held: { deliverAt?: number; dueAt?: number } | undefined;
     const result = await run('quiet-run-thinks', [
-      { name: 'read_notes', arguments: '{}' },
-      { name: 'rewrite_notes', arguments: JSON.stringify({ text: `${KNOW_THE_OWNER}\n\nEvening arrivals noted at Place 1 to 3.`, revision: 1 }) },
+      { name: 'memory_files', arguments: JSON.stringify({ command: 'view', path: 'notes' }) },
+      { name: 'memory_files', arguments: JSON.stringify({ command: 'write', path: 'notes', read_revision: 1, content: `${KNOW_THE_OWNER}\nEvening arrivals noted at Place 1 to 3.`, reason: 'evening look' }) },
       endRunCall(sends(said)),
     ], quiet, {}, state => {
-      notes = waldoNotesBook(state.storage.sql).read().text;
+      notes = memoryFiles(state.storage.sql).read('notes').lines.map(line => line.text).join('\n');
       held = (state.storage.kv.get<{ id: string; deliverAt?: number; dueAt?: number }[]>('telegram_final_outbox_v1') ?? []).find(record => record.id === 'loop:facts:seed');
     });
     expect(result.left).toBe(0);
     expect(model.requests.filter(sent => sent.includes('This run:')).length).toBeGreaterThan(0);
-    expect(notes).toBe(`${KNOW_THE_OWNER}\n\nEvening arrivals noted at Place 1 to 3.`);
+    expect(notes).toBe(`${KNOW_THE_OWNER}\nEvening arrivals noted at Place 1 to 3.`);
     expect(held).toMatchObject({ deliverAt: quietEnd });
     expect(held!.dueAt).toBeGreaterThanOrEqual(quietEnd);
   });

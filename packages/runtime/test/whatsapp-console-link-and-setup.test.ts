@@ -93,7 +93,7 @@ it('setup answers saved from the app reach a WhatsApp turn as owner facts in its
       await deliver(instance, 'wamid.in.plan', 'What should I do first today?');
       await vi.waitFor(() => expect(model.requests.length).toBeGreaterThan(before), { timeout: 10_000, interval: 20 });
       const turn = model.requests.slice(before).join('\n');
-      const profile = turn.slice(turn.indexOf('<owner_profile>'), turn.indexOf('</owner_profile>'));
+      const profile = turn.slice(turn.indexOf('<profile revision='), turn.indexOf('</profile>'));
       for (const fact of ['Wants to be called Asha', 'Most workdays are meetings, often back to back.', 'Wears an Apple Watch.']) expect(profile).toContain(fact);
     } finally { net.mockRestore(); await state.storage.deleteAlarm(); }
   });

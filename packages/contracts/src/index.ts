@@ -61,7 +61,6 @@ export * from './tools/schemas/quests';
 export * from './tools/schemas/check-ups';
 export * from './tools/schemas/autonomy';
 export * from './tools/schemas/loops';
-export * from './tools/schemas/notes';
 export * from './tools/schemas/memory-files';
 export * from './tools/schemas/deep-reads';
 export * from './tools/schemas/home-card';

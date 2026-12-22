@@ -25,7 +25,7 @@ const harness = (state: DurableObjectState, now: { t: number }) => {
   const book = loopBook(sql, { newId: () => String((seq += 1)), now: () => now.t });
   const deps: OneLoopDeps = {
     jobs, lease: runLease(sql, () => now.t), inbox: memoryInbox(), told: memoryToldToday(), outbox: memoryOutbox(),
-    life: { summary: () => '', goals: () => '' }, now: () => now.t, zone: () => ZONE, localNow: () => '2026-11-30T14:00', notes: () => '',
+    life: { summary: () => '', goals: () => '' }, now: () => now.t, zone: () => ZONE, localNow: () => '2026-11-30T14:00',
     standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
     run: async (_trace, text) => { prompts.push(text); return nothingToSend(); }, record: () => {}, newId: () => `r${(seq += 1)}`,
     openLoops: () => book.list(),

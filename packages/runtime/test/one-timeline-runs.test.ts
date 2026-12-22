@@ -55,7 +55,7 @@ const NOW = Date.parse('2031-04-09T09:00:00Z');
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 const whatsapp = { WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id', WHATSAPP_REENGAGE_TEMPLATE: 'waldo_update_ready', WHATSAPP_REENGAGE_TEMPLATE_LANGUAGE: 'en' };
 // The deployed staging worker's switches that shape what a run reads and how it is cached (wrangler.jsonc env.staging).
-const STAGING = { WALDO_MODEL_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'synthetic-fixture', WALDO_JOB_OUTCOME_ROWS: '1', MEMORY_FILES: '1', UNDOABLE_INWARD: '1', WALDO_STRONG_ROLES: '1', WALDO_TOOL_LOADER: 'harness',
+const STAGING = { WALDO_MODEL_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'synthetic-fixture', WALDO_JOB_OUTCOME_ROWS: '1', UNDOABLE_INWARD: '1', WALDO_STRONG_ROLES: '1', WALDO_TOOL_LOADER: 'harness',
   WALDO_ONE_TIMELINE: '1', PROACTIVE_BOTH_DEFAULT: '1', WAKE_MODEL_LOOK: 'plans', WALDO_COMPACTION: 'on', WALDO_HISTORY_BUDGET_TOKENS: '120000' };
 const wire = vi.hoisted(() => ({ whatsappTexts: [] as string[] }));
 

@@ -94,7 +94,7 @@ const inOwner = (name: string, work: (owner: Owner) => Promise<void>) => runInDu
   await state.storage.put('origin', 'https://fixture.invalid');
   const jobs = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
   const owner = new OwnerDO(state, { ...env, ...directory, ...google, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined,
-    MEMORY_FILES: '1', PEOPLE_MAP: '1', WALDO_TOOL_LOADER: 'harness' });
+    PEOPLE_MAP: '1', WALDO_TOOL_LOADER: 'harness' });
   try {
     await work({ state, alarm: async () => { await state.storage.deleteAlarm(); await owner.alarm(); },
       profile: () => memoryFiles(state.storage.sql).read('profile').lines.map(line => line.text).join('\n'),

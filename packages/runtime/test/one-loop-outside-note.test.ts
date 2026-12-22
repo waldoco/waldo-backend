@@ -23,6 +23,8 @@ vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     const { request: asked } = request;
+    const { isNotePass, notePassDone } = await import('./helpers/note-pass');
+    if (isNotePass(asked)) return notePassDone(asked.model);
     if (asked.response_format) return { ok: true as const, data: { model: asked.model, text: '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
     const loopRun = JSON.stringify(asked.messages).includes('This run:');
     const answered = model.step ? asked.tool_turns?.find(turn => turn.call.name === model.step!.name) : undefined;

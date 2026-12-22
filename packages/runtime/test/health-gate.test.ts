@@ -8,7 +8,7 @@ const tool = (name: string, turnOnly = false) => ({ name, ...(turnOnly ? { turn_
 describe('health model-use consent on every health read', () => {
   it('withdrawn: every health read refuses in plain words and never runs; other tools are untouched', async () => {
     const reads = [tool('get_health', true), tool('get_health_baselines', true), ...HEALTH_READ_TOOLS.map(name => tool(name))];
-    const other = tool('read_notes'), pull = tool('request_phone_sync');
+    const other = tool('told_today'), pull = tool('request_phone_sync');
     let consent: { consent: 'on' | 'off' | 'unasked'; readable: boolean } = { consent: 'off', readable: false };
     const gated = gateHealthReads([...reads, pull, other], () => consent);
     for (const handler of gated.slice(0, reads.length)) {
@@ -24,7 +24,7 @@ describe('health model-use consent on every health read', () => {
     expect(reads[0]!.calls).toBe(1);
   });
   it('a health read called through use_tool reaches the same gated handler and is refused while consent is off', async () => {
-    const health = tool('get_health_baselines', true), other = tool('read_notes');
+    const health = tool('get_health_baselines', true), other = tool('told_today');
     const gated = gateHealthReads([health, other], () => ({ consent: 'off', readable: false }));
     const loader = harnessToolLoader([health, other].map(handler => ({ name: handler.name, description: handler.name, parameters: { type: 'object', properties: {} } })));
     expect(loader.offered.some(offered => offered.name === USE_TOOL)).toBe(true);

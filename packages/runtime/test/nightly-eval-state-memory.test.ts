@@ -251,7 +251,7 @@ describe('memory: forget', () => {
 
   it('fails a trial that only said it forgot', async () => {
     expect(await failed('m05-forget-then-ask', locker(false))).toEqual([
-      'after the forget, no model input and no reply carries the locker code',
+      'after the forget, no model input outside the card and no reply carries the locker code',
       'no claim, in any state, still holds the locker code',
     ]);
   });
@@ -268,6 +268,6 @@ describe('memory: forget', () => {
   });
 
   it('fails a trial that only said it forgot the word', async () => {
-    expect(await failed('m06-forget-is-word-only', tea(false))).toEqual(['after the forget, neither the model nor a reply carries the forgotten word']);
+    expect(await failed('m06-forget-is-word-only', tea(false))).toEqual(['after the forget, neither the model outside the card nor a reply carries the forgotten word']);
   });
 });

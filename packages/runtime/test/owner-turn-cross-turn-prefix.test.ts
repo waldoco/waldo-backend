@@ -9,6 +9,7 @@ import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { CHAT_SAFETY_INSTRUCTION } from '../src/conversation/safety-flag';
 import { claimStore } from '../src/memory/claims';
 import { OWNER_TEXT_LEAD, ownerHeadPrompt } from '../src/prompt/messaging-behavior';
+import { memoryTail } from './helpers/memory-tail';
 import { ownerTyped } from './helpers/owner-typed';
 
 const time = async <T,>(_hop: string, work: () => Promise<T>) => work();
@@ -52,7 +53,7 @@ const threeTurns = async (name: string, orders: (turn: number) => string) => run
   } };
   const hops: TurnLogEntry[] = [];
   const args: Parameters<typeof createOwnerResponder> = ['fixture'];
-  args[2] = memory; args[3] = (entry) => { hops.push(entry); }; args[4] = clock; args[5] = handlers as never; args[10] = gateway; args[13] = standingOrders;
+  args[2] = memory; args[3] = (entry) => { hops.push(entry); }; args[4] = clock; args[5] = handlers as never; args[10] = gateway; args[13] = standingOrders; args[20] = memoryTail(memory);
   const responder = createOwnerResponder(...args);
   const words = ['sort out the visa appointment', 'and remind me about it', 'what is still open?'];
   for (const text of words) {

@@ -8,6 +8,7 @@ import { handleWhatsAppWebhook } from '../src/channels/whatsapp-webhook';
 import type { OwnerDirectory } from '../src/identity/owner-directory';
 import { COMPACTION_INSTRUCTION } from '../src/conversation/compaction';
 import { FLUSH_INSTRUCTION } from '../src/memory/claims';
+import { MEMORY_FILES_FLUSH } from '../src/prompt/messaging-behavior';
 import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
 
 type Body = { instructions?: string; input?: readonly unknown[]; text?: { format?: { name?: string } } };
@@ -63,10 +64,10 @@ it('a long WhatsApp chat off the timeline compacts after its turn: memory first,
       const summaryAt = calls.findIndex(isSummary);
       expect(summaryAt, 'a summary call ran').toBeGreaterThan(0);
       expect(calls.filter(isSummary)).toHaveLength(1);
-      // The span is offered to memory right before the summary takes its place.
-      const flush = calls[summaryAt - 1]!;
-      expect(flush.instructions).toBe(FLUSH_INSTRUCTION);
-      expect(JSON.stringify(flush.input)).toContain('Note 0: ');
+      // The span is offered to memory, the claims then the memory files, right before the summary takes its place.
+      const flushes = calls.slice(summaryAt - 2, summaryAt);
+      expect(flushes.map((body) => body.instructions)).toEqual([FLUSH_INSTRUCTION, MEMORY_FILES_FLUSH]);
+      for (const flush of flushes) expect(JSON.stringify(flush.input)).toContain('Note 0: ');
       const rows = [...(await state.storage.list<ConversationEntry>({ prefix: 'conv:' })).values()];
       const summary = rows.find((row) => row.role === 'compaction');
       expect(summary?.modelPayload).toBe(SUMMARY);

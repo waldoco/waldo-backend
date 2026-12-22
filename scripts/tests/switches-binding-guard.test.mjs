@@ -82,10 +82,10 @@ const CHANGED_SINCE = {
 // Open sign-up has no join cap (owner ruling, 27 Nov 2026): the Worker no longer reads either cap. The daily count and gap of
 // Waldo's own unasked messages were never read after the 27 Nov ruling, and were removed. Memory selection went with turn
 // recall (stream E5). Waldo's own look went with the general wake (stream E1). The daytime memory pass, and the update sweep's, meeting prep's and triage's switches went with the update sweep. Night is information for every owner, and the interrupt book's holds and owner limits went (stream E1/E4). The day cards' own switches went with the card writer. The spend ceilings folded into the one hard stop. The behavior prompt
-// has one version, so its switch went with version 1. The health-protocols skill is on every run, so HEALTH_ACTIONS went.
+// has one version, so its switch went with version 1. The health-protocols skill is on every run, so HEALTH_ACTIONS went. The owner profile view went with the pinned blocks it stood in for.
 // The one loop is the only path, so the switches it always brings on (switches.ts) are no longer config (WALDO_TASK_PICKUP,
 // added after the move, is in the list below).
-const REMOVED_SINCE = ['HEALTH_SOLO_NOTICE', 'WALDO_TOOL_SEARCH', 'WALDO_LIGHT_CHAT', 'WALDO_SECOND_MESSAGE', 'WALDO_ASYNC_TOOLS', 'CAPACITY_PLAN', 'TOMORROW_TODAY', 'CAPACITY_BUDGET', 'PROACTIVE_ACT_AHEAD', 'WAKE_BRIEF_TURNS_PER_DAY', 'BRIEF_DAY_PLAN', 'PROACTIVE_GATE', 'PROACTIVE_URGENT_PER_DAY', 'OPEN_SIGNUP_DAILY_CAP', 'OPEN_SIGNUP_TOTAL_CAP', 'PROACTIVE_INTERRUPTS_PER_DAY', 'PROACTIVE_GAP_MIN', 'MEMORY_SELECTION', 'PROACTIVE_INTERVENTIONS', 'WELCOME_V2', 'PROACTIVE_REVIEW_EVERY_MIN', 'MEMORY_DAYTIME_CONSOLIDATOR', 'GOOGLE_REALTIME_TRIAGE', 'PREP_PUSH_NAMES', 'UPDATE_PUSH_NAMES', 'CALENDAR_GROUNDED_PREP', 'OPEN_SIGNUP_SPEND_CEILING_USD', 'WALDO_PROMPT_V2', 'HEALTH_ACTIONS'];
+const REMOVED_SINCE = ['HEALTH_SOLO_NOTICE', 'WALDO_TOOL_SEARCH', 'WALDO_LIGHT_CHAT', 'WALDO_SECOND_MESSAGE', 'WALDO_ASYNC_TOOLS', 'CAPACITY_PLAN', 'TOMORROW_TODAY', 'CAPACITY_BUDGET', 'PROACTIVE_ACT_AHEAD', 'WAKE_BRIEF_TURNS_PER_DAY', 'BRIEF_DAY_PLAN', 'PROACTIVE_GATE', 'PROACTIVE_URGENT_PER_DAY', 'OPEN_SIGNUP_DAILY_CAP', 'OPEN_SIGNUP_TOTAL_CAP', 'PROACTIVE_INTERRUPTS_PER_DAY', 'PROACTIVE_GAP_MIN', 'MEMORY_SELECTION', 'PROACTIVE_INTERVENTIONS', 'WELCOME_V2', 'PROACTIVE_REVIEW_EVERY_MIN', 'MEMORY_DAYTIME_CONSOLIDATOR', 'GOOGLE_REALTIME_TRIAGE', 'PREP_PUSH_NAMES', 'UPDATE_PUSH_NAMES', 'CALENDAR_GROUNDED_PREP', 'OPEN_SIGNUP_SPEND_CEILING_USD', 'WALDO_PROMPT_V2', 'HEALTH_ACTIONS', 'OWNER_PROFILE'];
 test('the move kept every var the Worker reads, by name and value, in both environments', (t) => {
   const old = spawnSync('git', ['show', `${BEFORE_MOVE}:packages/runtime/wrangler.jsonc`], { cwd: root, encoding: 'utf8' });
   if (old.status !== 0) { t.skip(`${BEFORE_MOVE} is not in this clone's history`); return; }
@@ -102,18 +102,21 @@ test('the move kept every var the Worker reads, by name and value, in both envir
 
 test('switches added after the move and then removed stay absent in both environments', () => {
   const now = flatConfig(config);
-  for (const vars of [now.vars, now.env.staging.vars]) for (const name of ['EVENT_PUSH_PER_DAY', 'GENERAL_WAKE', 'WAKE_EVENT_GAP_MIN', 'HELD_RAISE', 'SEPARATE_TOGGLES', 'NIGHT_RULE', 'BRIEF_BODY_REVISION', 'OWNER_SPEND_CEILING_USD', 'MEMORY_OUTSIDE_NOTES', 'ONE_LOOP', 'WALDO_TASK_PICKUP', 'PROACTIVE_OVER_TELEGRAM', 'WALDO_LEAN_SCHEDULED', 'MODEL_SET_WAKES']) assert.ok(!Object.hasOwn(vars, name), name);
+  for (const vars of [now.vars, now.env.staging.vars]) for (const name of ['EVENT_PUSH_PER_DAY', 'GENERAL_WAKE', 'WAKE_EVENT_GAP_MIN', 'HELD_RAISE', 'SEPARATE_TOGGLES', 'NIGHT_RULE', 'BRIEF_BODY_REVISION', 'OWNER_SPEND_CEILING_USD', 'MEMORY_OUTSIDE_NOTES', 'ONE_LOOP', 'WALDO_TASK_PICKUP', 'PROACTIVE_OVER_TELEGRAM', 'WALDO_LEAN_SCHEDULED', 'MODEL_SET_WAKES', 'MEMORY_FILES']) assert.ok(!Object.hasOwn(vars, name), name);
 });
 
 test('a migration switch past its removal date fails wherever it still stands; before it, or once removed, it passes', () => {
-  const [name, { removeAfter }] = [...MIGRATION_SWITCHES][0];
+  // A sample entry over a switch both environments declare, so the check stays tested while no migration is under way.
+  const name = 'WALDO_TOOL_LOADER', removeAfter = '2026-12-21', sample = new Map([[name, { removeAfter, with: 'the old path' }]]);
   assert.ok(Object.hasOwn(config.vars.WALDO_SWITCHES, name) && Object.hasOwn(config.env.staging.vars.WALDO_SWITCHES, name));
-  assert.deepEqual(checkMigrationSwitches(config, removeAfter), []);
-  const after = checkMigrationSwitches(config, '2099-01-01');
+  assert.deepEqual(checkMigrationSwitches(config, removeAfter, sample), []);
+  const after = checkMigrationSwitches(config, '2099-01-01', sample);
   assert.ok(after.some(line => line.startsWith(`production: migration switch ${name}`)) && after.some(line => line.startsWith(`staging: migration switch ${name}`)), after.join('; '));
   const removed = clone();
   delete removed.vars.WALDO_SWITCHES[name];
   for (const block of Object.values(removed.env)) if (block.vars?.WALDO_SWITCHES) delete block.vars.WALDO_SWITCHES[name];
   if (removed.previews?.vars?.WALDO_SWITCHES) delete removed.previews.vars.WALDO_SWITCHES[name];
-  assert.deepEqual(checkMigrationSwitches(removed, '2099-01-01'), []);
+  assert.deepEqual(checkMigrationSwitches(removed, '2099-01-01', sample), []);
+  for (const [listed, { removeAfter: date, with: goesWith }] of MIGRATION_SWITCHES) assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(date) && goesWith, listed);
+  assert.deepEqual(checkMigrationSwitches(config, new Date().toISOString().slice(0, 10)), []);
 });

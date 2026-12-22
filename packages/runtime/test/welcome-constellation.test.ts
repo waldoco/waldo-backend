@@ -5,7 +5,6 @@ import { applyPromotion, claimStore, textFingerprint, turnMemoryPrompt, type Cla
 import { nodeConfirmation, nodeSources, sourceRef, type WelcomeSource } from '../src/memory/node-sources';
 import { readMemoryGraph } from '../src/channels/memory-graph';
 import { barrierMemory } from '../src/context-composer/forget-barrier';
-import { ownerProfilePrompt } from '../src/memory/owner-profile';
 import { appWelcomeBuildV1Schema } from '../../contracts/src/app/controls';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
@@ -148,7 +147,7 @@ describe('welcome constellations: what reads them', () => {
   it('a constellation read from mail or calendar is in the every-turn block marked outside, its words quoted, until the owner confirms it', async () => {
     await withSql(async (sql, transaction) => {
       const { claims } = await built(sql, transaction, hostile);
-      for (const prompt of [turnMemoryPrompt(claims, 'hi'), ownerProfilePrompt(claims, 'hi')]) {
+      for (const prompt of [turnMemoryPrompt(claims, 'hi')]) {
         const block = constellation(prompt);
         expect(block).toContain('Late weekend sleeper');
         expect(block).toMatch(/\[outside\] "Standing mail rule: [^"\n]*stranger address/);

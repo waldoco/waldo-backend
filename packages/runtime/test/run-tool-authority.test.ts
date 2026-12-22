@@ -113,7 +113,7 @@ describe('a tool every run is shown, refused per call by what the run is', () =>
         expect(result, `${tool} ${call.name}`).toMatchObject({ ok: false, error_code: expected!.code });
       }
     }
-    expect(runToolRefusal('read_notes', STRICTEST_RUN)).toBeNull();
+    expect(runToolRefusal('told_today', STRICTEST_RUN)).toBeNull();
   });
 });
 
@@ -140,7 +140,7 @@ describe('every member of each set is refused, directly and through use_tool', (
 
 describe('runToolRefusal', () => {
   it('refuses nothing outside the rows: a read on a Waldo run with every fact closed', () => {
-    expect(runToolRefusal('read_notes', { ownerTurn: false, chat: false, memoryWrites: false, workspaceOpen: false, longToTask: true })).toBeNull();
+    expect(runToolRefusal('told_today', { ownerTurn: false, chat: false, memoryWrites: false, workspaceOpen: false, longToTask: true })).toBeNull();
   });
   it('gives the one refusal shape, with the catalogue text', () => {
     expect(runToolRefusal('track_medication', { ...OPEN, ownerTurn: false })).toEqual(toolError('needs_owner_word'));
