@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { appControlProjectionV1Schema } from '../../contracts/src/app/controls';
 import { appSubjectFor } from '../src/channels/app-api';
 import { traceBook } from '../src/channels/harness';
-import { claimStore, profileClaims, turnMemoryPrompt, withoutBringUpLess } from '../src/memory/claims';
+import { claimStore, profileClaims, turnMemoryPrompt } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
 
 const { OwnerDO } = await import('../src/channels/owner-do');
@@ -152,8 +152,6 @@ it('brings a claim up less without deleting it: marked for the owner\'s turns, h
     expect(claimRows(ctx)[0]!.bring_up_less_at).not.toBeNull();
     expect(turnMemoryPrompt(store, '')).toMatch(/sore knee/);
     expect(turnMemoryPrompt(store, '')).toContain('bring up less');
-    expect(turnMemoryPrompt(withoutBringUpLess(store), '')).not.toContain('sore knee');
-    expect(withoutBringUpLess(store).recall('knee', 5)).toEqual([]);
     expect((await detail(ctx, id)).item).toMatchObject({ bring_up: 'less' });
     expect((await detail(ctx, id)).item.actions).toContain('claim.unquiet');
     expect((await send(ctx, 'claim.quiet', id)).status).toBe(409);

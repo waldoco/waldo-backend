@@ -13,12 +13,12 @@ import { PROACTIVE_SURFACE_KEY } from '../src/channels/proactive-surface';
 import { bindWhatsAppNumber } from '../src/channels/whatsapp-window';
 import { ensureSchema } from '../src/tracer/schema';
 
-const model = vi.hoisted(() => ({ calls: 0, requests: [] as string[] }));
+const model = vi.hoisted(() => ({ calls: 0, requests: [] as string[], outputs: [] as unknown[][] }));
 vi.mock('openai', () => ({ default: class {
   responses = { create: async (params: unknown) => {
     model.calls++;
     model.requests.push(JSON.stringify(params));
-    return { id: 'fixture', output_text: 'Fixture result summary.', output: [], usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } } };
+    return { id: 'fixture', output_text: 'Fixture result summary.', output: model.outputs.shift() ?? [], usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } } };
   } };
 } }));
 afterEach(() => vi.unstubAllGlobals());
@@ -120,11 +120,13 @@ describe('a Mac result follow-up on a directory-backed deploy', () => {
   }));
   const clear = (name: string) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => { await state.storage.deleteAlarm(); });
 
-  it.each([['Telegram-bound', false], ['dual-bound', true]] as const)('a %s owner gets the report as the admitted owner, on the chain of the surface it lands on, with the owner\'s health claim in what the run sees', async (_label, dual) => {
+  it.each([['Telegram-bound', false], ['dual-bound', true]] as const)('a %s owner gets the report as the admitted owner, on the chain of the surface it lands on, with the owner\'s fact on the card and their health claim there to read', async (_label, dual) => {
     const name = `mac_followup_owner_${dual ? 'dual' : 'telegram'}`, asked: string[] = [], sent: string[] = [];
     model.calls = 0; model.requests = [];
     directory(name, 'current', asked, sent);
     await seed(name, dual);
+    // The card leaves health notes out; the run reads them with its own memory tool.
+    model.outputs = [[{ type: 'function_call', call_id: 'read-1', name: 'read_memory', arguments: JSON.stringify({ query: 'knee' }) }]];
     try {
       await runDurableObjectAlarm(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)));
       await vi.waitFor(async () => expect((await inspect(name)).rows).toEqual(['finished']), { timeout: 8_000, interval: 50 });
@@ -133,7 +135,8 @@ describe('a Mac result follow-up on a directory-backed deploy', () => {
       expect(request).toContain(`Authenticated owner ${PRINCIPAL}`);
       expect((JSON.parse(request!) as { prompt_cache_key?: string }).prompt_cache_key).toBe('waldo:owners');
       expect(request).not.toContain('prn_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
-      expect(request).toContain('Knee physio exercises every morning');
+      expect(request).toContain('Works from the Pune office on Tuesdays');
+      expect(model.requests.some(sent => /"type":"function_call_output"[^}]*Knee physio exercises every morning/.test(sent))).toBe(true);
       // A Telegram-only owner reads it on Telegram; one who also uses the app reads it in the app, and Telegram has a copy.
       expect((await inspect(name)).chain).toEqual([{ chatId: dual ? `owner:${PRINCIPAL}` : `telegram-${SUBJECT}`, ownerId: PRINCIPAL }]);
       // The owner is asked through the binding that admits it, once per unit of work (the boot day plan is another unit).

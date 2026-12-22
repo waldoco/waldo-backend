@@ -7,7 +7,7 @@ import { loopRunSpec, loopRunTools } from '../src/tasks/loop-run';
 
 const fields = (over: Partial<RunSpecFields> = {}): RunSpecFields => ({
   kind: 'ledger_job', id: 'trace-1', owner: { conversationRef: 'chat:1', surface: 'telegram' }, input: { said: 'Write the Brief.' },
-  tools: { names: ['read_notes'] }, authority: { taint: 'external' }, model: { role: 'plans' }, ...over,
+  tools: { names: ['told_today'] }, authority: { taint: 'external' }, model: { role: 'plans' }, ...over,
 });
 
 describe('runSpec', () => {
@@ -21,10 +21,10 @@ describe('runSpec', () => {
   });
 
   it('does not freeze what the caller still holds', () => {
-    const names: ToolNameList = ['read_notes'];
+    const names: ToolNameList = ['told_today'];
     runSpec(fields({ tools: { names } }));
     names.push('remember');
-    expect(names).toEqual(['read_notes', 'remember']);
+    expect(names).toEqual(['told_today', 'remember']);
   });
 
   it('fills the defaults a run had when its caller named nothing', () => {
@@ -45,7 +45,7 @@ describe('runSpec', () => {
     const current = async () => undefined;
     expect(runSpec(fields({ kind: 'health_card_decision', decision, tools: { names: [] }, authority: { taint: 'clean', current } })).decision).toEqual(decision);
     expect(() => runSpec(fields({ decision, tools: { names: [] }, authority: { taint: 'clean' } }))).toThrow('decision');
-    expect(() => runSpec(fields({ decision, tools: { names: ['read_notes'] }, authority: { taint: 'clean', current } }))).toThrow('decision');
+    expect(() => runSpec(fields({ decision, tools: { names: ['told_today'] }, authority: { taint: 'clean', current } }))).toThrow('decision');
     expect(() => runSpec(fields({ decision, tools: {}, authority: { taint: 'clean', current } }))).toThrow('decision');
   });
 });
@@ -59,7 +59,7 @@ describe('runSpecDigest', () => {
 
   it('changes with the kind, the tools, the role, the taint or the surface', async () => {
     const base = await runSpecDigest(runSpec(fields()));
-    for (const over of [{ kind: 'standing_order' }, { tools: { names: ['read_notes', 'remember'] } }, { tools: { names: ['read_notes'], holdChanges: true } }, { model: { role: 'chat' } },
+    for (const over of [{ kind: 'standing_order' }, { tools: { names: ['told_today', 'remember'] } }, { tools: { names: ['told_today'], holdChanges: true } }, { model: { role: 'chat' } },
       { authority: { taint: 'as_read' } }, { owner: { conversationRef: 'chat:1', surface: 'app' } }, { waldoFirst: true }] as Partial<RunSpecFields>[]) {
       expect(await runSpecDigest(runSpec(fields(over))), JSON.stringify(over)).not.toBe(base);
     }

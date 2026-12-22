@@ -24,7 +24,7 @@ const setup = (state: DurableObjectState) => {
   // The host's purge job, over the stores the ruling names beside memory, the life model and the constellation.
   const hideHistory = async (texts: readonly string[]) => {
     hidden.push([...texts]);
-    forgetWaldoNotes(sql, texts, AT); forgetUntold(sql, texts); forgetHomeCard(sql, texts); toldToday(sql).forget(texts); forgetPlans(sql).forget(texts);
+    forgetWaldoNotes(state.storage, texts, AT); forgetUntold(sql, texts); forgetHomeCard(sql, texts); toldToday(sql).forget(texts); forgetPlans(sql).forget(texts);
     await redactToolOutputLedger(state.storage, texts, FORGOTTEN);
   };
   const handlers = memoryHandlers({ sql, store, conversationRef: CHAT, now: () => new Date(AT), transaction: work => state.storage.transactionSync(work), hideHistory, people: true, confirmFirst: true });

@@ -153,13 +153,10 @@ it('a Brief job built from outside content carries the owner\'s confirmed body p
       return JSON.stringify(requests[0]);
     };
     const brief = await run('external');
-    // The memory block itself carries the constellation, so the health block does not repeat it.
     expect(brief).not.toContain('Patterns the owner confirmed about their body');
-    expect(brief).toContain('Late calls, then a low next day');
     expect(brief).not.toContain('Recovery sits low on Thursday mornings');
     const ownText = await run('as_read');
     expect(ownText).not.toContain('Patterns the owner confirmed about their body');
-    expect(ownText).toContain('Late calls, then a low next day');
     expect(ownText).not.toContain('Recovery sits low on Thursday mornings');
     expect(await run(undefined)).not.toContain('Patterns the owner confirmed about their body');
   });

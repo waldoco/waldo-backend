@@ -97,8 +97,8 @@ const main = async () => {
   for (const day of WEEK) {
     const now = epoch(day.at, ZONE);
     const facts: InboxFact[] = day.facts.map((fact, i) => ({ id: `${day.at}:${i}`, at: epoch(fact.at, ZONE), kind: fact.kind, source: 'google', summary: fact.summary }));
-    const user = runContextText({ now, zone: ZONE, localNow: day.at, why: 'the nightly pass: keep your memory files current with what today showed', goals: '- none set', notes: '', lifeSummary: '',
-      told: [], facts, nextCursor: null, timers: [], standingFacts: [], inventory: [], files: '' });
+    const user = runContextText({ now, zone: ZONE, localNow: day.at, why: 'the nightly pass: keep your memory files current with what today showed', goals: '- none set', lifeSummary: '',
+      told: [], facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
     const messages: unknown[] = [{ role: 'user', content: user }];
     for (let round = 0; round < 4; round += 1) {
       const content = await callModel(apiKey, model, `${MESSAGING_BEHAVIOR}\n\n${memoryFilesSection(files, budgets)}`, messages, tool);

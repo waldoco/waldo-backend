@@ -4,7 +4,7 @@ import { AnthropicMessagesAdapter, systemPrompt } from '../src/llm/anthropic';
 import type { LLMGatewayRequest } from '../src/llm/provider';
 import { MEMORY_FILES_LEAD, OWNER_TEXT_LEAD } from '../src/prompt/messaging-behavior';
 
-// MEMORY_FILES on the Anthropic wire: the files stand between the head every owner shares and the owner's own text, with a
+// The memory files on the Anthropic wire: the files stand between the head every owner shares and the owner's own text, with a
 // cache marker of their own, so a run that changed no file reads head and files back from cache. The rolling message markers
 // drop from three to two, four in all as the API allows. Without files the wire is as before.
 const HEAD = 'Shared instructions and catalogue.';

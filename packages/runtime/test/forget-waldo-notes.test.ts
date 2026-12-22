@@ -16,10 +16,10 @@ describe('a forget reaches Waldo\'s own notes', () => {
     await runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('waldo-notes-forget')), async (_instance, state) => {
       const book = waldoNotesBook(state.storage.sql);
       book.write({ text: PAGE, revision: 0, by: 'waldo', outside: true, at: AT });
-      expect(forgetWaldoNotes(state.storage.sql, ['the gym'], AT)).toBe(0);
+      expect(forgetWaldoNotes(state.storage, ['the gym'], AT)).toBe(0);
       expect(book.read().text).toBe(PAGE);
       // The page is cleared, so nothing is left for the purge to retry.
-      expect(forgetWaldoNotes(state.storage.sql, ['priya marsh'], AT)).toBe(0);
+      expect(forgetWaldoNotes(state.storage, ['priya marsh'], AT)).toBe(0);
       expect(book.read()).toMatchObject({ text: '', revision: 2, written_by: 'forget' });
       expect(JSON.stringify(state.storage.sql.exec('SELECT * FROM waldo_notes').toArray())).not.toContain('Priya');
     });

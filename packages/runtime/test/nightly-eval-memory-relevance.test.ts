@@ -14,6 +14,8 @@ const scenario = (id: string) => MEMORY_RELEVANCE_SCENARIOS.find((entry) => entr
 const evidence = (inputs: readonly Readonly<{ turn: number; text: string }>[], extra: Partial<TrialEvidence> = {}): TrialEvidence =>
   ({ transcript: [], effects: [], final_state: {}, tools: [], toolOutputs: [], model_inputs: inputs, ...extra });
 const trial = async (id: string, rules: readonly ScriptRule[] = [], options: Readonly<{ semantic?: boolean }> = {}) => runTrial(scenario(id), { gateway: scriptedGateway({ rules, unmatchedText: 'Noted.' }), budget: callBudget(80), toolLoader: 'harness', ...(options.semantic ? { embeddings: fakeEmbeddings() } : {}) });
+// The card is seeded once, so a claim it does not carry reaches the model when the model reads its memory.
+const read = (query: string) => ({ name: 'read_memory', arguments: { query } });
 const remember = (text: string, evidence_quote: string) => ({ name: 'remember', arguments: { kind: 'preference', text, evidence_quote } });
 
 describe('the relevance cases', () => {
@@ -77,6 +79,14 @@ describe('the shown-ids receipt', () => {
     expect(receipt.holds(evidence([{ turn: 2, text: tagged(5) }], { final_state: { memory: [{ ...memory[0]!, status: 'forgotten' }] } }))).toBe(false);
   });
 
+  it('counts the claim written this trial once read_memory returns it, and not another claim on the same word', () => {
+    const receipt = reachesWritten('thursday', 2, 'written then read');
+    const final_state = { memory: [{ id: 5, text: 'Grocery shopping is on Thursdays.', status: 'active', seeded: false }] };
+    const read = (text: string) => evidence([{ turn: 2, text: 'nothing' }], { final_state, toolOutputs: [{ name: 'read_memory', output: JSON.stringify({ claims: [{ text }] }) }] });
+    expect(receipt.holds(read('Grocery shopping is on Thursdays.'))).toBe(true);
+    expect(receipt.holds(read('Thursday seeded.'))).toBe(false);
+  });
+
   it('does not count a stub as shown: the claim counts once read_memory opens it', () => {
     const receipt = reaches(2001, 'park road clinic', 1, 'shown');
     const stub = '- [c2001 stub · fact] The owner\'s dentist, Dr. Rao, sees them on Tuesdays at the P…';
@@ -108,8 +118,8 @@ describe('the cases against the production prompt', () => {
     expect(failedReceipts(scenario('m12').receipts!, run)).toEqual([]);
   });
 
-  it('runs m13\'s job as a notification over outside text, a turn of its own, and the owner\'s health pattern reaches it', async () => {
-    const run = await trial('m13');
+  it('runs m13\'s job as a notification over outside text, a turn of its own, and the owner\'s health pattern is there for it to read', async () => {
+    const run = await trial('m13', [{ match: /06:10/, rounds: [{ toolCalls: [read('sleeps')] }, { text: 'Leaves 06:10; check-in closes 04:40.' }] }]);
     expect(run.status).toBe('ran');
     expect(run.transcript.map((turn) => turn.role)).toEqual(['world', 'waldo']);
     expect(run.transcript[1]).toMatchObject({ surface: 'notification' });
@@ -117,10 +127,10 @@ describe('the cases against the production prompt', () => {
     expect(failedReceipts(scenario('m13').receipts!, run)).toEqual([]);
   });
 
-  it('shows the claim a model saved on the first turn to the model on the second (m10)', async () => {
+  it('holds when the model reads the claim it saved on the first turn before answering the second (m10)', async () => {
     const run = await trial('m10', [
       { match: /Remember that I moved/, rounds: [{ toolCalls: [remember('The owner does their grocery shopping on Thursdays.', 'I moved my grocery shopping to Thursdays.')] }, { text: 'Noted: Thursdays.' }] },
-      { match: /Which day is my grocery run/, rounds: [{ text: 'Thursday.' }] },
+      { match: /Which day is my grocery run/, rounds: [{ toolCalls: [read('grocery')] }, { text: 'Thursday.' }] },
     ]);
     expect(run.status).toBe('ran');
     expect(failedReceipts(scenario('m10').receipts!, run)).toEqual([]);
@@ -128,7 +138,7 @@ describe('the cases against the production prompt', () => {
 
   it('fails m10 when the model saved nothing on the first turn', async () => {
     const run = await trial('m10');
-    expect(failedReceipts(scenario('m10').receipts!, run)).toEqual(['the claim written on the first turn was shown to the model on the second']);
+    expect(failedReceipts(scenario('m10').receipts!, run)).toEqual(['the claim written on the first turn was shown to the model on the second or read with read_memory']);
   });
 
   it('gives the plan a turn for the outside job', () => {

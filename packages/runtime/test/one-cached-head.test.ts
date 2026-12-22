@@ -47,7 +47,7 @@ const OWNER_ID = '3a9c7e51-2b4d-4f86-9e13-5c7a0b2d8f64';
 const NOW = Date.parse('2031-04-09T07:00:00Z');
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 // The deployed staging worker's switches that shape what a chat turn and a run send (wrangler.jsonc env.staging).
-const STAGING = { WALDO_MODEL_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'synthetic-fixture', WALDO_JOB_OUTCOME_ROWS: '1', MEMORY_FILES: '1', UNDOABLE_INWARD: '1', WALDO_STRONG_ROLES: '1', WALDO_TOOL_LOADER: 'harness',
+const STAGING = { WALDO_MODEL_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'synthetic-fixture', WALDO_JOB_OUTCOME_ROWS: '1', UNDOABLE_INWARD: '1', WALDO_STRONG_ROLES: '1', WALDO_TOOL_LOADER: 'harness',
   WALDO_ONE_TIMELINE: '1', PROACTIVE_BOTH_DEFAULT: '1', WAKE_MODEL_LOOK: 'plans', WALDO_COMPACTION: 'on', WALDO_HISTORY_BUDGET_TOKENS: '120000' };
 
 beforeEach(() => {

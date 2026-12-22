@@ -126,7 +126,7 @@ export const setupQuestionsLine = (sql: Sql, openLoopIds: ReadonlySet<string>): 
   if (!hasTable(sql)) return null;
   const row = readRow(sql);
   const open = row ? Object.values(JSON.parse(row.loops_json) as Record<string, string>).filter((loop) => openLoopIds.has(loop)).length : 0;
-  return open ? { what: 'questions from setup still to ask the owner (open loops titled "Ask the owner when it fits")', count: open, read_with: 'read_notes' } : null;
+  return open ? { what: 'questions from setup still to ask the owner (open loops titled "Ask the owner when it fits")', count: open, read_with: 'list_loops' } : null;
 };
 
 // The summary call's trace prefix (the owner object's onboardingSummary), by which its billed cost is charged to setup.

@@ -33,7 +33,7 @@ describe('told today in a run is paged, never dropped', () => {
       let id = 0;
       const deps: OneLoopDeps = {
         jobs: loopJobs(sql, scheduler, () => clock.now), lease: runLease(sql, () => clock.now), inbox: memoryInbox(), told: loopToldToday(store), outbox: memoryOutbox(),
-        life: { summary: () => 'Life model: nothing yet.', goals: () => '- ship' }, now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T13:00', notes: () => '',
+        life: { summary: () => 'Life model: nothing yet.', goals: () => '- ship' }, now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T13:00',
         standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
         run: async (_t, text) => { prompts.push(text); return nothingToSend('nothing new'); }, record: () => undefined, newId: () => String(++id),
       };

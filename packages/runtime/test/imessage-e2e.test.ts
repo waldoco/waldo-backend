@@ -1,3 +1,4 @@
+import { isNotePass } from './helpers/note-pass';
 import { wholePrompt } from './helpers/openai-wire';
 import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -38,13 +39,14 @@ import { CONNECT_BUTTON_SENT } from '../src/tools/live/connect-text';
 import { unfinishedReply } from '../src/conversation/tool-loop';
 import { MAIL_ONLY_GOOGLE } from './helpers/google-grant';
 
-// Scripted model: every non-structured responses.create call is one owner turn.
+// Scripted model: every non-structured responses.create call is one owner turn, except the note pass a finished run ends with.
 // A progress_note call is the progress writer: it answers the next scripted note, after progressHold if one is set.
 const proof = vi.hoisted(() => ({ turns: [] as string[], systems: [] as string[], reply: 'Scripted owner reply.', hold: null as null | (() => Promise<void>), outputs: [] as any[][],
   notes: [] as (string | null)[], progressInputs: [] as string[], progressHold: null as null | (() => Promise<void>), googleDead: false, moved: [] as string[] }));
 vi.mock('openai', () => ({ default: class { responses = { create: async (sent: any) => {
   const input: any = wholePrompt(sent);
   const format = input.text?.format?.name;
+  if (!format && isNotePass({ system: input.instructions })) return { id: 'scripted', output: [], output_text: '', usage: { input_tokens: 1, output_tokens: 1 } };
   if (!format) { proof.turns.push(JSON.stringify(input.input ?? '')); proof.systems.push(String(input.instructions ?? '')); if (proof.hold) { const h = proof.hold; proof.hold = null; await h(); } }
   if (format === 'progress_note') {
     proof.progressInputs.push(JSON.stringify(input.input ?? ''));

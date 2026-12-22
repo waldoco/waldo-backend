@@ -32,7 +32,7 @@ const setup = (sql: SqlStorage, storage: DurableObjectStorage) => {
   let fact = 0;
   const deps: OneLoopDeps = {
     jobs: loopJobs(sql, scheduler, now), lease: runLease(sql, now), inbox: memoryInbox(), told: memoryToldToday(), outbox,
-    life: { summary: () => 'Life model: nothing yet.', goals: () => '' }, now, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
+    life: { summary: () => 'Life model: nothing yet.', goals: () => '' }, now, zone: () => ZONE, localNow: () => '2026-11-30T07:00',
     standingFacts: async () => [checkUpsLine(book, ZONE, now())], inventory: () => [], consent: () => true, quietUntil: () => null,
     run: async (_t, text) => { prompts.push(text); return reply(text); }, record: () => {}, newId: () => String(++fact),
     checkUps: { book },

@@ -180,9 +180,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   ARRIVAL_LOOK?: string;
   // "1": night (the phone's sleep focus, POST /app/v1/device/focus, else the owner's usual sleep from the health plane) takes the
   // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
-  // MEMORY_FILES: runs see Waldo's memory files (memory/memory-files-context) in place of the pinned profile and facts blocks
-  // and Waldo's notes page, and the brain gets memory_files; absent or anything but "1", as before. A migration switch.
-  MEMORY_FILES?: string;
   // "1" with DEVICE_PLACE "1" and the four WeatherKit secrets set offers get_weather: today's and tomorrow's weather where the
   // owner's phones last were, from WeatherKit asked with the cell's centre only. Off unless "1".
   DEVICE_WEATHER?: string;
@@ -285,8 +282,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" starts the owner look-up as a background job once the owner's yes and their name are both in (onboarding/lookup.ts);
   // anything else leaves the look-up to the owner's own turns. It also needs OWNER_LOOKUP.
   ONBOARDING_LOOKUP?: string;
-  // "1" gives every owner turn the owner profile view (memory/owner-profile.ts) in place of the pinned blocks; anything else keeps them.
-  OWNER_PROFILE?: string;
   MEMORY_NIGHTLY_SOURCE_UPDATES?: string;
   // "1": the nightly pass reads what Waldo did on its own initiative and what became of it, and every turn reads what it learned (memory/outcomes.ts).
   MEMORY_OUTCOME_LEARNING?: string;

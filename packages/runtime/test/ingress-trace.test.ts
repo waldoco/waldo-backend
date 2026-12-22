@@ -44,7 +44,7 @@ describe('one trace from webhook to delivery', () => {
       let id = 0;
       const deps: OneLoopDeps = {
         jobs: loopJobs(sql, scheduler, () => clock.now), lease: runLease(sql, () => clock.now), inbox: loopInboxPort(store), told: memoryToldToday(), outbox,
-        life: { summary: () => 'Life model: nothing yet.', goals: () => '' }, now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
+        life: { summary: () => 'Life model: nothing yet.', goals: () => '' }, now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:00',
         standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
         run: async () => sends('The contract mail is in.'), record: row => { rows.push(row); }, newId: () => String(++id),
       };

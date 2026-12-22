@@ -1,9 +1,11 @@
-import { MODEL_CONTEXT_SPECS, memoryFilesArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ModelName, type WaldoNotes, type MemoryFilesArgs, type MemoryFileView, type MemoryIndexView, type ToolHandler, type ToolName, type ToolResult } from '@waldo/contracts';
+import { MODEL_CONTEXT_SPECS, memoryFilesArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ModelName, type MemoryFilesArgs, type MemoryFileView, type MemoryIndexView, type ToolHandler, type ToolName, type ToolResult } from '@waldo/contracts';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { ground, type ClaimStore } from './claims';
 import { addOpenQuestions, memoryCardText, memoryFileText, memoryIndexText, memoryNowText, memoryTopText, seedMemoryFiles, seedStandingFiles, type OpenQuestion } from './memory-files-context';
 import { budgetOf, editedContent, isCoreFile, linesOf, MEMORY_FILE_NAMES, memoryFileBudgets, memoryFiles, tokensOf, writeAsWaldo, type MemoryFile, type MemoryFileBudgets, type MemoryFiles } from './memory-files';
+import { heldTopicsOf } from './forget-guard';
 import { historyEpoch, memoryTop } from './memory-top';
+import { moveOldNotes } from '../channels/waldo-notes';
 import { seedKnowTheOwnerFile } from '../onboarding/know-the-owner';
 
 // The brain's one tool over Waldo's memory files, modelled on Anthropic's memory tool: view (the index, or a file at any
@@ -158,16 +160,16 @@ export const memoryFilesHandler = (deps: MemoryFileDeps) => {
 // end of the newest message.
 export type MemoryShown = Readonly<{ top: string; tail: string }>;
 
-// One owner's memory files as the owner object wires them: what each request shows (seeded once from the pinned blocks and the
-// notes page, then Waldo's own), and the one memory_files handler, which the compaction flush also uses. Given the history's
+// One owner's memory files as the owner object wires them: what each request shows (seeded once from the owner's claims and the
+// old notes page, then Waldo's own), and the one memory_files handler, which the compaction flush also uses. Given the history's
 // history, the top holds as it was while that history stands (memory-top.ts), and what changed since rides the newest message;
 // with none, it is current.
-export const ownerMemoryFiles = (sql: SqlStorage, store: ClaimStore, notes: () => WaldoNotes, chatModel: () => ModelName) => {
-  const files = memoryFiles(sql), held = memoryTop(sql);
+export const ownerMemoryFiles = (storage: Pick<DurableObjectStorage, 'sql' | 'transactionSync'>, store: ClaimStore, chatModel: () => ModelName) => {
+  const { sql } = storage, files = memoryFiles(sql), held = memoryTop(sql);
   return {
     section: (model: ModelName, history?: Parameters<typeof historyEpoch>[1]): MemoryShown => {
       const at = Date.now();
-      seedMemoryFiles(files, store, notes(), at); seedKnowTheOwnerFile(files, at); seedStandingFiles(files, at);
+      seedMemoryFiles(files, store, at); moveOldNotes(storage, files, () => heldTopicsOf(store), at); seedKnowTheOwnerFile(files, at); seedStandingFiles(files, at);
       const budgets = memoryFileBudgets(MODEL_CONTEXT_SPECS[model]);
       const current = { card: memoryCardText(files, budgets), index: memoryIndexText(files) };
       const shown = history === undefined ? { ...current, changed: '' } : held(current, historyEpoch(model, history), at);
