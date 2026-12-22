@@ -9,6 +9,8 @@ import { reminderHandlers, type ReminderBook } from '../src/channels/reminders';
 import { loopBook, loopHandlers } from '../src/channels/loops';
 import { googleHandlers } from '../src/tools/live/google';
 import { claimStore } from '../src/memory/claims';
+import type { OwnerContextIntegration } from '../src/channels/owner-turn';
+import { ownerMemoryFiles } from '../src/memory/memory-file-tools';
 import { modelCost } from '../src/llm/pricing';
 import type { GoogleClient } from '../src/connectors/google';
 import type { TurnLogEntry } from '../src/channels/telegram-listener';
@@ -89,7 +91,9 @@ const runCase = async (item: EvalCase): Promise<Record_> => {
     handle: async (_args: WebSearchArgs) => ({ ok: true as const, data: { results: WEB }, source_taint: 'external' as const }),
   };
   const handlers = [...reminderHandlers(reminders), ...googleHandlers(google, { propose: async () => 'proposal:1', proposeSendEmail: async () => 'proposal:2', record: () => undefined }, clock), ...loopHandlers(loops), web, callMcpToolHandler(FIXTURE_MCP_SERVERS)];
-  const responder = createTelegramResponder(key, undefined, memory, log, {}, clock, handlers as never, model);
+  const files = ownerMemoryFiles({ sql, transactionSync: (work) => work() }, memory, () => model);
+  const responder = createTelegramResponder(key, undefined, memory, log, {}, clock, [...handlers, files.handler] as never, model, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    { memoryFiles: files.section, memoryFilesTool: files.handler } as OwnerContextIntegration);
   const time = async <T>(_hop: string, work: () => Promise<T>) => work();
   const replies: string[] = [];
   const started = Date.now();

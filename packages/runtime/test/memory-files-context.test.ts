@@ -1,16 +1,15 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { waldoNotesBook } from '../src/channels/waldo-notes';
+import { moveOldNotes, waldoNotesBook } from '../src/channels/waldo-notes';
 import { claimStore } from '../src/memory/claims';
 import { memoryFiles, ownerEdit, writeAsWaldo } from '../src/memory/memory-files';
 import { memoryFilesSection, seedMemoryFiles } from '../src/memory/memory-files-context';
-import { runMomentText, runStandingText } from '../src/prompt/run-context';
 
 // What a run sees of the memory files, and where they start from. The section shows every file whole in a fixed order, each
 // line tagged as the owner's or as outside data where it is, with the revision to rewrite from and the budget; a file over its
 // budget is shown whole with one line asking Waldo to condense it. The seed fills profile.md from what the pinned blocks show
-// and notes.md from Waldo's notes page, once. Synthetic owner text throughout.
+// and notes.md from the old notes page, once. Synthetic owner text throughout.
 const AT = Date.parse('2026-11-30T09:00:00Z');
 const ISO = '2026-11-30T09:00:00.000Z';
 const BUDGETS = { profile: 2000, notes: 2000, constellation: 2000, health: 2000, topic: 2000 };
@@ -63,7 +62,7 @@ describe('the memory files section', () => {
 });
 
 describe('the seed', () => {
-  it('fills profile.md from what the pinned blocks show, the owner\'s own notes as owner lines, never a health note; notes.md from the notes page', () => inOwner(state => {
+  it('fills profile.md from what the pinned blocks show, the owner\'s own notes as owner lines, never a health note; notes.md from the old notes page', () => inOwner(state => {
     const sql = state.storage.sql;
     const store = claimStore(sql, work => state.storage.transactionSync(work));
     store.add({ kind: 'preference', text: 'Prefers aisle seats on short flights', source: 'stated', evidence: '"Prefers aisle seats on short flights"', origin: 'owner', source_ref: 'owner, m1' }, ISO);
@@ -73,7 +72,8 @@ describe('the seed', () => {
     store.add({ kind: 'health', text: 'Sleeps badly before travel', source: 'inferred', evidence: 'pattern', origin: 'agent' }, ISO);
     waldoNotesBook(sql).write({ text: 'Watching: the lease reply.\nExpect it Friday.', revision: 0, by: 'waldo', outside: true, at: '2026-11-29T20:00' });
     const files = memoryFiles(sql);
-    seedMemoryFiles(files, store, waldoNotesBook(sql).read(), AT);
+    seedMemoryFiles(files, store, AT);
+    moveOldNotes(state.storage, files, () => [], AT);
     const profile = files.read('profile');
     expect(profile).toMatchObject({ revision: 1, written_by: 'waldo' });
     expect(profile.lines).toContainEqual({ text: 'Prefers aisle seats on short flights', by: 'owner', outside: false });
@@ -82,22 +82,17 @@ describe('the seed', () => {
     expect(files.read('notes')).toMatchObject({ revision: 1, lines: [{ text: 'Watching: the lease reply.', by: 'waldo', outside: true }, { text: 'Expect it Friday.', outside: true }] });
     expect(files.read('health').revision).toBe(0);
     // Seeding again changes nothing: a file that has a revision is Waldo's to keep from here.
-    seedMemoryFiles(files, store, waldoNotesBook(sql).read(), AT + 1);
+    seedMemoryFiles(files, store, AT + 1);
+    moveOldNotes(state.storage, files, () => [], AT + 1);
     expect([files.read('profile').revision, files.read('notes').revision]).toEqual([1, 1]);
   }));
-});
 
-describe('the run message with MEMORY_FILES', () => {
-  const input = { now: AT, zone: 'UTC', localNow: '2026-11-30 09:00', why: 'a new mail', goals: '- run a half marathon', notes: 'Watching the lease reply.', lifeSummary: 'Life model: 3 entries.',
-    told: [], facts: [], nextCursor: null, timers: [], standingFacts: [], inventory: [{ what: 'mail', count: 2, read_with: 'search_communication' }] };
-  it('the files stand first in the run message and replace the notes line; without them the text is as before', () => {
-    expect(runStandingText(input)).toContain('Your notes:\nWatching the lease reply.');
-    const before = runMomentText(input);
-    const withFiles = runMomentText({ ...input, files: '<memory_files_marker>' });
-    expect(withFiles).toBe(`<memory_files_marker>\n\n${before}`);
-    expect(runStandingText({ ...input, files: '<memory_files_marker>' })).toBe(runStandingText(input).replace('Your notes:\nWatching the lease reply.\n\n', ''));
-    // In the cached system text already: nothing added to the run message, and the notes line still goes.
-    expect(runMomentText({ ...input, files: '' })).toBe(before);
-    expect(runStandingText({ ...input, files: '' })).not.toContain('Your notes:');
-  });
+  it('leaves out a note that carries what a forget is still clearing', () => inOwner(state => {
+    const store = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
+    for (const text of ['Has lunch with Priya Marsh on Mondays', 'Prefers aisle seats']) store.add({ kind: 'preference', text, source: 'stated', evidence: `"${text}"`, origin: 'owner', source_ref: 'owner, m1' }, ISO);
+    state.storage.sql.exec("INSERT INTO topic_purge_pending (fingerprint, topic, created_at, scope) VALUES ('f', 'Priya Marsh', ?, 'everywhere')", ISO);
+    const files = memoryFiles(state.storage.sql);
+    seedMemoryFiles(files, store, AT);
+    expect(files.read('profile').lines.map(line => line.text)).toEqual(['Prefers aisle seats']);
+  }));
 });

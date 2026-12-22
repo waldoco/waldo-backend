@@ -35,7 +35,7 @@ describe('inventoryText', () => {
       '- screen time, where the owner shares it: get_screen_time',
       '- reminders and routines (3): list_reminders',
     ].join('\n'));
-    const run = runContextText({ now: 0, zone: 'UTC', localNow: '1970-01-01T00:00', why: 'test', goals: '', notes: '', lifeSummary: '', told: [], facts: [], nextCursor: null, timers: [], standingFacts: [], inventory: PHONE });
+    const run = runContextText({ now: 0, zone: 'UTC', localNow: '1970-01-01T00:00', why: 'test', goals: '', lifeSummary: '', told: [], facts: [], nextCursor: null, timers: [], standingFacts: [], inventory: PHONE });
     expect(run).toContain(text);
     expect(inventoryText([])).toBe('');
   });

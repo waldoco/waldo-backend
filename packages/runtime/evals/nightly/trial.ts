@@ -151,7 +151,7 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
   const router = deps.undoableInward ? { undoableInward: true } : {};
   const responder = createTelegramResponder({ openaiApiKey: 'eval-key', floorReply, ...(deps.fallbackKey ? { anthropicApiKey: deps.fallbackKey } : {}), ...(deps.toolLoader ? { toolLoader: deps.toolLoader } : deps.toolSearch ? { toolSearch: true } : {}), ...(scenario.world.medicines ? { ownerSources: async () => scenario.world.medicines! } : {}) }, world.conversation, world.memory, (entry) => entries.push(entry), {}, world.clock,
     [...world.handlers, endRunHandler], model, false, undefined, async () => true, metered(shown, deps.budget, outage, meter), undefined, undefined, undefined, undefined,
-    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { ...router, forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, runEnded: (trace: string, end: Readonly<{ chosen?: EndRunArgs }>) => { ends.set(trace, end.chosen ?? null); }, ...(world.connectors ? { connectors: world.connectors } : {}) });
+    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { ...router, forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, ...(world.memoryFiles ? { memoryFiles: world.memoryFiles.section, memoryFilesTool: world.memoryFiles.handler } : {}), skills: skills.capability, runEnded: (trace: string, end: Readonly<{ chosen?: EndRunArgs }>) => { ends.set(trace, end.chosen ?? null); }, ...(world.connectors ? { connectors: world.connectors } : {}) });
   const time = async <T>(_hop: string, work: () => Promise<T>) => work();
   const transcript: JudgeInput['transcript'][number][] = [];
   let status: TrialRecord['status'] = 'ran';
@@ -215,7 +215,7 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
         const facts = inbox ?? lines.split('\n').map(line => line.replace(/^- /, '').trim()).filter(Boolean)
           .map((summary, index) => ({ id: `${scenario.id}-fact-${turn}-${index}`, at, kind: 'other' as const, source: 'world', summary }));
         const prompt = runContextText({ now: at, zone: TIMEZONE, localNow: world.localNow(), why: 'triage' in step ? 'New changes reached the owner\'s calendars and inbox.' : 'Your regular look across the owner\'s day.',
-          goals: world.goals(), notes: world.wakeNotes(), lifeSummary: '', told: [], facts, nextCursor: null, timers: [], standingFacts: [], inventory: 'wake' in step ? wakeInventory(await world.health() !== null) : [] });
+          goals: world.goals(), lifeSummary: '', told: [], facts, nextCursor: null, timers: [], standingFacts: [], inventory: 'wake' in step ? wakeInventory(await world.health() !== null) : [] });
         const carded = () => world.effects().filter((effect) => TRIAGE_CARDS.includes(effect.kind)).length;
         const before = carded();
         // A wake is offered what the owner object's loop run is, the task tools beside; a triage turn keeps the run's reads and proposals.

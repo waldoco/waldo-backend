@@ -1499,25 +1499,6 @@ export const OUTSIDE_NOTE = 'A line marked "from outside content" is Waldo\'s no
 export const memoryHeader = (shown: readonly Pick<Claim, 'bring_up_less_at' | 'origin' | 'verification_status'>[]): string =>
   [MEMORY_HEADER, ...(shown.some((claim) => claim.bring_up_less_at) ? [QUIET_NOTE] : []), ...(shown.some((claim) => sourceLabel(claim) === OUTSIDE_LABEL || sourceLabel(claim) === WALDO_LABEL) ? [OUTSIDE_NOTE] : [])].join(' ');
 const OMITTED_LINE_MAX_CHARS = 100;
-// A claim the owner asked Waldo to bring up less is the owner's own wish, not a judgment: a turn that speaks unprompted (a
-// brief, a nudge, a background job) does not see it. The owner's own turns still do, marked, and answer from it when asked.
-// A constellation node resting on one is left out with it, and its edges and statements with the node.
-export const withoutBringUpLess = (store: ClaimStore): ClaimStore => {
-  const nodes = () => {
-    const quieted = store.allClaims().filter((claim) => claim.bring_up_less_at);
-    return quieted.length ? store.nodes().filter((node) => nodeSupports(quieted, node).length === 0) : store.nodes();
-  };
-  return {
-    ...store,
-    claims: (status) => store.claims(status).filter((claim) => !claim.bring_up_less_at),
-    recall: (query, limit, near) => store.recall(query, limit, near).filter((claim) => !claim.bring_up_less_at),
-    recallReplaced: (query, limit) => store.recallReplaced(query, limit).filter((claim) => !claim.bring_up_less_at),
-    replacedClaims: (limit) => store.replacedClaims(limit).filter((claim) => !claim.bring_up_less_at),
-    nodes,
-    edges: () => { const kept = new Set(nodes().map((node) => node.id)); return store.edges().filter((edge) => kept.has(edge.from_id) && kept.has(edge.to_id)); },
-    statements: () => { const statements = store.statements(), kept = new Set(nodes().flatMap((node) => nodeStatementIds(statements, node.id))); return statements.filter((claim) => kept.has(claim.id)); },
-  };
-};
 // What the pinned blocks may show: the owner's grounded words, and Waldo's reads once pinned.
 export const profileClaims = (store: ClaimStore) => [...store.claims(), ...store.claims('promoted')].filter((claim) => profileEligible(claim) || (Boolean(claim.pinned) && pinnable(claim)));
 // The id leads the line in the same c<id> form remember's replaces_id takes, so the model can correct exactly what it reads.

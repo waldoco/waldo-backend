@@ -23,7 +23,7 @@ const harness = (sql: SqlStorage, storage: DurableObjectStorage, run: OneLoopDep
   let id = 0;
   const deps: OneLoopDeps = {
     jobs, lease: runLease(sql, () => clock.now), inbox: memoryInbox(), told: memoryToldToday(), outbox: memoryOutbox(),
-    life: { summary: () => '', goals: () => '' }, now: () => clock.now, zone: () => ZONE, localNow: () => '2026-12-02T10:00', notes: () => '',
+    life: { summary: () => '', goals: () => '' }, now: () => clock.now, zone: () => ZONE, localNow: () => '2026-12-02T10:00',
     standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null, run, record: () => undefined, newId: () => String(++id),
   };
   const pass = () => scheduler.dispatchDue({ loop_run: async entry => { await runLoopTimer(deps, entry.payload_refs.id!); } });

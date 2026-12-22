@@ -1,9 +1,9 @@
+import { memoryTail } from "./helpers/memory-tail";
 import { ownerTyped } from './helpers/owner-typed';
 import { env, runInDurableObject } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
 import { claimStore } from "../src/memory/claims";
 import type { TurnLogEntry } from "../src/channels/owner-turn-types";
-import { MODEL_CONTEXT_MAX_CHARS } from "@waldo/contracts";
 import { TURN_CONTEXT_HEADER } from "../src/prompt/turn-prompt";
 import type { OwnerSkillCapability } from "../src/skills/curated-host";
 const captured = vi.hoisted(() => ({
@@ -83,7 +83,7 @@ it("a loaded procedure follows the stable behavior head, the safeguards stay las
     const memory = claimStore(state.storage.sql);
     memory.add({ kind: "fact", text: "Owner fact: prefers morning meetings", source: "stated", evidence: 'owner, tg-1: "x"', origin: "owner", source_ref: "owner, tg-1" }, "2026-10-01T00:00:00.000Z");
     const args: Parameters<typeof createOwnerResponder> = ["fixture"];
-    args[2] = memory; args[3] = entry => { logged.push(entry); }; args[20] = { skills: skills(marker) };
+    args[2] = memory; args[3] = entry => { logged.push(entry); }; args[20] = { skills: skills(marker), ...memoryTail(memory) };
     await createOwnerResponder(...args).respond(turn("skills-prefix-order"), time);
   });
   const system = captured.systems[0]!;
@@ -106,50 +106,4 @@ it("a loaded procedure follows the stable behavior head, the safeguards stay las
   expect(pieces.reduce((sum, bytes) => sum + bytes, 0) + 2 * (pieces.length - 1) + procedures).toBe(shape.system_bytes);
   expect(shape.context!.context_sections?.memory).toBeGreaterThan(0);
   expect(shape.context!.context_sections?.clock).toBeGreaterThan(0);
-});
-
-it("an active skill plus a large owner profile keeps the system prompt and turn context together under the sanitiser limit", async () => {
-  captured.systems = [];
-  captured.messages = [];
-  const big = marker + " " + "procedure step. ".repeat(100);
-  await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName("skills-large-profile")), async (_i, state) => {
-    const memory = claimStore(state.storage.sql);
-    for (let i = 0; i < 220; i++) memory.add({ kind: "fact", text: `Owner fact ${i}: synthetic detail number ${i} that the owner stated about themselves`, source: "stated", evidence: `owner, tg-${i}: "x"`, origin: "owner", source_ref: `owner, tg-${i}` }, "2026-10-01T00:00:00.000Z");
-    const args: Parameters<typeof createOwnerResponder> = ["fixture"];
-    args[2] = memory; args[20] = { skills: skills(big) };
-    await createOwnerResponder(...args).respond(turn("skills-large-profile"), time);
-  });
-  const system = captured.systems[0]!;
-  const message = captured.messages[0]!;
-  const context = turnContextOf(message);
-  expect(system, "the skill procedure survives").toContain(marker);
-  expect(context, "the newest owner facts survive").toContain("Owner fact 219:");
-  expect(system, "owner memory stays out of the cached system prompt").not.toContain("Owner fact 219:");
-  // Memory is sized against both, so neither reaches the window-sized cap at which the sanitiser drops a prompt whole.
-  expect(system.length + message.length).toBeLessThanOrEqual(MODEL_CONTEXT_MAX_CHARS);
-});
-
-it("profile excludes long evidence and retains every short fact without unsolicited recall", async () => {
-  captured.systems = [];
-  captured.messages = [];
-  await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName("recall-long-evidence")), async (_i, state) => {
-    const memory = claimStore(state.storage.sql);
-    for (let i = 0; i < 8; i++) memory.add({ kind: "fact", text: `hello greeting note ${i}`, source: "stated", evidence: `owner, tg-${i}: "${"x".repeat(60_000)}"`, origin: "owner", source_ref: `owner, tg-${i}` }, "2026-10-01T00:00:00.000Z");
-    const args: Parameters<typeof createOwnerResponder> = ["fixture"];
-    args[2] = memory;
-    await createOwnerResponder(...args).respond(turn("recall-long-evidence"), time);
-  });
-  const system = captured.systems[0];
-  const message = captured.messages[0];
-  expect(system, "system prompt reached the model (not dropped whole)").toBeDefined();
-  expect(message, "the owner's message reached the model (not dropped whole)").toBeDefined();
-  expect(system!.length + message!.length).toBeLessThanOrEqual(MODEL_CONTEXT_MAX_CHARS);
-  const context = turnContextOf(message!);
-  for (let i = 0; i < 8; i++) expect(context).toContain(`hello greeting note ${i}`);
-  for (const sent of [system!, message!]) {
-    expect(sent).not.toContain("x".repeat(100));
-    expect(sent).not.toContain("<relevant_claims>");
-    expect(sent).not.toContain("matching claims are too long");
-    expect(sent).not.toContain("older owner facts are not shown");
-  }
 });

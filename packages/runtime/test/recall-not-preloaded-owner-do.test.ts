@@ -14,7 +14,7 @@ const OWNER_ID = '6c2f8a1e-3b7d-4f90-a5e2-9d1c7b4e8f03';
 const BASE = 'https://directory.fixture.invalid';
 const HASH = 'd'.repeat(64);
 const DENTIST = 'Dr Rao does the teeth cleaning, at the clinic on 4th Cross';
-const STAGING = { MEMORY_FILES: '1', WALDO_JOB_OUTCOME_ROWS: '1', UNDOABLE_INWARD: '1', WALDO_STRONG_ROLES: '1', WALDO_TOOL_LOADER: 'harness' };
+const STAGING = { WALDO_JOB_OUTCOME_ROWS: '1', UNDOABLE_INWARD: '1', WALDO_STRONG_ROLES: '1', WALDO_TOOL_LOADER: 'harness' };
 
 const model = vi.hoisted(() => ({ requests: [] as LLMGatewayRequest['request'][] }));
 vi.mock('../src/channels/telegram-turn', async load => {

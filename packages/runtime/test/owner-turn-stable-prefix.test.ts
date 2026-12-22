@@ -14,6 +14,7 @@ import { memoryHandlers } from '../src/tools/live/memory';
 import { messagingSystemPrompt, ownerHeadPrompt, VOICE_VERSION, type SurfacePresentation } from '../src/prompt/messaging-behavior';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { TURN_CONTEXT_HEADER } from '../src/prompt/turn-prompt';
+import { memoryTail } from './helpers/memory-tail';
 import { ownerTyped } from './helpers/owner-typed';
 // A structured side call's answer format, as a decision run asks for one.
 const DECISION_FORMAT = { name: 'decision', schema: { type: 'object', additionalProperties: false, required: ['kind', 'text'], properties: { kind: { type: 'string', enum: ['notice', 'no_op'] }, text: { type: 'string' } } } };
@@ -71,11 +72,11 @@ describe.each([
         return { ok: true, data };
       } };
       const args: Parameters<typeof createOwnerResponder> = ['fixture'];
-      args[2] = memory; args[4] = clock; args[5] = handlers as never; args[10] = gateway; args[13] = standingOrders;
+      args[2] = memory; args[4] = clock; args[5] = handlers as never; args[10] = gateway; args[13] = standingOrders; args[20] = memoryTail(memory);
       const responder = createOwnerResponder(...args);
       const turn = (n: number, text: string) => responder.respond(ownerTyped({ traceId: `stable-prefix-${surface}-${n}`, conversationRef: `${surface}-1`, surface, text, memoryWrites: false, ...(surfacePresentation ? { presentation: surfacePresentation } : {}) }), time);
       await turn(1, 'sort out the visa appointment');
-      // A remember that landed between turns: the next turn's pinned memory differs.
+      // A remember that landed between turns: what the next turn shows of memory differs.
       memory.add({ kind: 'fact', text: 'Has a dentist on Fridays', source: 'stated', evidence: '"Has a dentist on Fridays"', origin: 'owner', source_ref: 'owner, fixture-2' }, AT);
       await turn(2, 'and remind me about it');
 
@@ -176,7 +177,7 @@ it('rebuilds the turn context mid-turn when a forget lands, and only then', asyn
     } };
     const hops: TurnLogEntry[] = [];
     const args: Parameters<typeof createOwnerResponder> = ['fixture'];
-    args[2] = memory; args[3] = (entry) => { hops.push(entry); }; args[4] = clock; args[5] = handlers as never; args[10] = gateway;
+    args[2] = memory; args[3] = (entry) => { hops.push(entry); }; args[4] = clock; args[5] = handlers as never; args[10] = gateway; args[20] = memoryTail(memory);
     await createOwnerResponder(...args).respond(ownerTyped({ traceId: 'stable-prefix-forget-1', conversationRef: 'forget-1', surface: 'telegram', text: 'what does my week look like?' }), time);
 
     expect(messages).toHaveLength(4);
@@ -261,7 +262,7 @@ const forgetMidTurn = async (name: string, scenario: Readonly<{ text: string; se
     } };
     const hops: TurnLogEntry[] = [];
     const args: Parameters<typeof createOwnerResponder> = ['fixture'];
-    args[2] = memory; args[3] = (entry) => { hops.push(entry); }; args[4] = { timezone: 'Asia/Kolkata', now: () => new Date(Date.UTC(2026, 9, 15, 1, 23, 30)) }; args[5] = handlers as never; args[10] = gateway;
+    args[2] = memory; args[3] = (entry) => { hops.push(entry); }; args[4] = { timezone: 'Asia/Kolkata', now: () => new Date(Date.UTC(2026, 9, 15, 1, 23, 30)) }; args[5] = handlers as never; args[10] = gateway; args[20] = memoryTail(memory);
     await createOwnerResponder(...args).respond(ownerTyped({ traceId, conversationRef: name, surface: 'telegram', text: scenario.text }), time);
     expect(messages).toHaveLength(4);
     if ('args' in scenario.forget) expect(hops.find((hop) => hop.hop === 'tool_forget_memory')?.ok).toBe(true);

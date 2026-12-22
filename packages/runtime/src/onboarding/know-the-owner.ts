@@ -1,9 +1,7 @@
-import { waldoNotesBook } from '../channels/waldo-notes';
 import type { MemoryFiles } from '../memory/memory-files';
 
 // Waldo's standing goal for every owner, as principles the model applies on its own judgment: no case, cadence or window is
-// written into it. It sits at the top of Waldo's own notes (the notes page, or the notes memory file when memory files are on),
-// which every run reads first, so every run carries the same goal.
+// written into it. It stands with the memory instructions in the system text and at the top of the notes memory file.
 export const KNOW_THE_OWNER_MARK = 'Standing goal: know the owner, and keep knowing them better.';
 export const KNOW_THE_OWNER = [
   KNOW_THE_OWNER_MARK,
@@ -35,6 +33,9 @@ const EARLIER_GOALS = [[
   '- Whatever is not connected yet, read when it arrives, and ask the owner about what only they can tell you.',
 ].join('\n')];
 
+// Every line of the goal, in each form it has been seeded in.
+export const STANDING_GOAL_LINES: ReadonlySet<string> = new Set([KNOW_THE_OWNER, ...EARLIER_GOALS].flatMap(goal => goal.split('\n')));
+
 // The notes text with the current goal at the top, or null when it already carries it. Everything else in the notes is kept.
 // A goal block Waldo has since rewritten in its own words is left as Waldo wrote it.
 export const withStandingGoal = (text: string): string | null => {
@@ -44,16 +45,8 @@ export const withStandingGoal = (text: string): string | null => {
   return text.trim() ? `${KNOW_THE_OWNER}\n\n${text}` : KNOW_THE_OWNER;
 };
 
-// Runs before every run reads the notes page, so an owner who signed up before the goal existed gets it on their next run.
-export const seedKnowTheOwner = (sql: SqlStorage, at: number) => {
-  const notes = waldoNotesBook(sql), current = notes.read(), next = withStandingGoal(current.text);
-  if (next === null) return current;
-  const written = notes.write({ text: next, revision: current.revision, by: 'waldo', outside: current.outside, at: new Date(at).toISOString() });
-  return written.notes;
-};
-
-// The same for the notes memory file, which replaces the page in a run when memory files are on. Owner lines and every line's
-// provenance are kept; the goal's own lines are Waldo's.
+// Runs whenever the memory files are read, so an owner who signed up before the goal existed gets it on their next turn or run.
+// Owner lines and every line's provenance are kept; the goal's own lines are Waldo's.
 export const seedKnowTheOwnerFile = (files: MemoryFiles, at: number): void => {
   const current = files.read('notes'), next = withStandingGoal(current.lines.map(line => line.text).join('\n'));
   if (next === null) return;

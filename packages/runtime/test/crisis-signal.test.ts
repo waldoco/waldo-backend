@@ -45,7 +45,7 @@ const loopSaying = async (name: string, reply: EndRunArgs) => inObject(name, asy
   let id = 0;
   const deps: OneLoopDeps = {
     jobs: loopJobs(sql, scheduler, () => now), lease: runLease(sql, () => now), inbox: memoryInbox(), told: memoryToldToday(), outbox,
-    life: { summary: () => 'Life model: nothing yet.', goals: () => '' }, now: () => now, zone: () => ZONE, localNow: () => '2026-11-30T07:30', notes: () => '',
+    life: { summary: () => 'Life model: nothing yet.', goals: () => '' }, now: () => now, zone: () => ZONE, localNow: () => '2026-11-30T07:30',
     standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
     run: async () => reply, record: () => undefined, newId: () => String(++id),
   };

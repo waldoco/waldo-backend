@@ -55,7 +55,7 @@ const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJ
   for (const run of scenario.runs) {
     const now = epoch(run.at, scenario.zone);
     const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary, ...(fact.external ? { external: true } : {}) }));
-    const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: scenario.notes ?? '', lifeSummary: scenario.life,
+    const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, lifeSummary: scenario.notes ? `Your notes:\n${scenario.notes}\n\n${scenario.life}` : scenario.life,
       told: told.filter(entry => now - entry.at < 86_400_000), facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
     const reply = await askForToolCall(candidate, oneLoopSystemPrompt(), text, [END_RUN], END_RUN.name);
     const failures: string[] = [];

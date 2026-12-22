@@ -32,7 +32,7 @@ const harness = (sql: SqlStorage, storage: DurableObjectStorage, reply: (text: s
   const scheduler = schedulerAt(sql, storage, () => clock.now);
   const deps: OneLoopDeps = {
     jobs: loopJobs(sql, scheduler, () => clock.now), lease: runLease(sql, () => clock.now), inbox, told, outbox, life: { summary: () => 'Life model: nothing yet.', goals: () => '- ship the rebuild' },
-    now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:30', notes: () => '',
+    now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:30',
     standingFacts: async () => ['Not night.'], inventory: () => [{ what: 'mail', count: null, read_with: 'search_mail' }],
     consent: () => true, quietUntil: () => null, run: async (_t, text, scope) => { prompts.push(`${scope.standing ?? ''}\n\n${text}`); return reply(text); }, record: row => { rows.push(row); }, newId: () => String(++id),
     ...over,

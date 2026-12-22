@@ -7,7 +7,6 @@ import type { ChatChannels } from '../src/channels/chat-channel-links';
 import { appOnboardingRequest, ownerOnboardingHost, type OwnerOnboardingDeps } from '../src/channels/app-onboarding';
 import { APP_CONTRACT_HEADER } from '../../contracts/src/app/core';
 import { claimStore, turnMemoryPrompt } from '../src/memory/claims';
-import { ownerProfilePrompt } from '../src/memory/owner-profile';
 import { numericHealthIn } from '../src/scribe/sanitiser';
 import { consentLedger, CURRENT_CONSENT_VERSION } from '../src/onboarding/consent-ledger';
 import { findingStore } from '../src/onboarding/findings';
@@ -344,7 +343,7 @@ describe('setup answers, onboarding revision 2', () => {
     expect(facts(storage).map(claim => ({ text: claim.text, origin: claim.origin, source: claim.source, grounded: claim.verification_status, pinned: claim.pinned !== null })))
       .toEqual(expect.arrayContaining(TEXTS.map(text => ({ text, origin: 'owner', source: 'stated', grounded: 'owner-grounded', pinned: true }))));
     expect(facts(storage)).toHaveLength(8);
-    for (const prompt of [turnMemoryPrompt(store(storage), 'anything'), ownerProfilePrompt(store(storage), 'anything')]) for (const text of TEXTS) expect(prompt).toContain(text);
+    for (const prompt of [turnMemoryPrompt(store(storage), 'anything')]) for (const text of TEXTS) expect(prompt).toContain(text);
   }, { agreementsOffered: false }));
 
   it('keeps the picks about the owner\'s body apart, as health, so a path that leaves health out leaves them out', () => owner(async ({ storage, send }) => {
@@ -382,7 +381,7 @@ describe('setup answers, onboarding revision 2', () => {
     };
     expect((await send(ANSWERS, { request_id: `setup-more-${request++}`, ...longest }, 'POST', REVISION_2)).status).toBe(200);
     expect(facts(storage)).toHaveLength(13);
-    for (const prompt of [turnMemoryPrompt(store(storage), 'anything'), ownerProfilePrompt(store(storage), 'anything')]) {
+    for (const prompt of [turnMemoryPrompt(store(storage), 'anything')]) {
       for (const claim of facts(storage)) expect(prompt).toContain(claim.text);
       expect(prompt).not.toContain('not shown here');
     }
@@ -452,7 +451,7 @@ describe('setup answers, onboarding revision 2', () => {
     expect(numericHealthIn(claim!.text)).toBe(true);
     expect([claim!.text, claim!.pinned]).toEqual([`What happens when they run low, in their own words at setup on 1970-01-01: "${said}"`, null]);
     expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
-    expect(ownerProfilePrompt(store(storage), 'anything')).toContain(said);
+    expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
   }, { agreementsOffered: false }));
 
   it('keeps a reading stated in any answer\'s own words as health, so recall that leaves health out never returns it', () => owner(async ({ storage, send }) => {
@@ -483,7 +482,7 @@ describe('setup answers, onboarding revision 2', () => {
     await send(ANSWERS, { request_id: `setup-more-${request++}`, ...MORE }, 'POST', REVISION_2);
     const memory = store(storage);
     memory.purge(facts(storage).map(claim => claim.id), new Date(5_000).toISOString());
-    for (const prompt of [turnMemoryPrompt(memory, 'anything'), ownerProfilePrompt(memory, 'anything')]) for (const text of TEXTS) expect(prompt).not.toContain(text);
+    for (const prompt of [turnMemoryPrompt(memory, 'anything')]) for (const text of TEXTS) expect(prompt).not.toContain(text);
     const after = await send(ANSWERS, { request_id: `setup-more-${request++}`, name: 'Asha' }, 'POST', REVISION_2);
     expect((await after.json() as { held: unknown }).held).toEqual({ ...NONE, name: true });
   }, { agreementsOffered: false }));
@@ -515,7 +514,7 @@ describe('setup answers, onboarding revision 4', () => {
       'Where it is hardest for them: promises at work slipping.': ['fact', 'facts'],
       [TRAIN_TEXT]: ['routine', 'facts'],
     });
-    for (const prompt of [turnMemoryPrompt(store(storage), 'anything'), ownerProfilePrompt(store(storage), 'anything')]) expect(prompt).toContain(TRAIN_TEXT);
+    for (const prompt of [turnMemoryPrompt(store(storage), 'anything')]) expect(prompt).toContain(TRAIN_TEXT);
     // The background decision's view, owner claims that are not health, still sees when they train.
     const memory = store(storage), noHealth = (claim: { origin: string | null; kind: string }) => claim.origin === 'owner' && claim.kind !== 'health';
     const decision = turnMemoryPrompt({ ...memory, claims: (status?: string) => memory.claims(status).filter(noHealth), recall: (...args: Parameters<typeof memory.recall>) => memory.recall(...args).filter(noHealth) }, 'anything');
@@ -549,7 +548,7 @@ describe('setup answers, onboarding revision 4', () => {
     const claim = facts(storage).find(fact => fact.text.includes(said));
     expect([claim!.text, claim!.kind, claim!.pinned]).toEqual([`Usually trains: at weekends. In their own words at setup on 1970-01-01: "${said}"`, 'health', null]);
     expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
-    expect(ownerProfilePrompt(store(storage), 'anything')).toContain(said);
+    expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
   }, { agreementsOffered: false }));
 
   it('keeps every answer in both pinned views at its longest, training included', () => owner(async ({ storage, send }) => {
@@ -563,7 +562,7 @@ describe('setup answers, onboarding revision 4', () => {
     };
     expect((await send(ANSWERS, { request_id: `setup-train-${request++}`, ...longest }, 'POST', REVISION_4)).status).toBe(200);
     expect(facts(storage)).toHaveLength(14);
-    for (const prompt of [turnMemoryPrompt(store(storage), 'anything'), ownerProfilePrompt(store(storage), 'anything')]) {
+    for (const prompt of [turnMemoryPrompt(store(storage), 'anything')]) {
       for (const claim of facts(storage)) expect(prompt).toContain(claim.text);
       expect(prompt).not.toContain('not shown here');
     }

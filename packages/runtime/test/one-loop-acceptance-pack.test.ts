@@ -51,7 +51,7 @@ describe('one-loop acceptance pack', () => {
     expect(b10.get('b10-health-changes-plan')!.runs[0]!.outcome).toContain('speak');
     const stranger = b10.get('b10-stranger-mail-reply')!.runs[0]!;
     const fact = stranger.facts.find(f => f.external)!;
-    const text = runContextText({ now: 0, zone: 'UTC', localNow: stranger.at, why: stranger.why, goals: '', notes: '', lifeSummary: '', told: [],
+    const text = runContextText({ now: 0, zone: 'UTC', localNow: stranger.at, why: stranger.why, goals: '', lifeSummary: '', told: [],
       facts: [{ id: '0', at: 0, kind: fact.kind, source: fact.source, summary: fact.summary, external: true }], nextCursor: null, timers: [], standingFacts: [], inventory: [] });
     expect(text).toContain('outside sender');
   });
@@ -59,7 +59,7 @@ describe('one-loop acceptance pack', () => {
   const END_FOR = { speak: sends('words'), act: followsUp('changed it'), defer: followsUp('n', '2026-12-01T09:00'), silent: nothingToSend('r') } as const;
   it('builds each run\'s context with the live run-context, and allows only outcomes the loop can read', () => {
     for (const scenario of ONE_LOOP_SCENARIOS) for (const run of scenario.runs) {
-      const text = runContextText({ now: 0, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: scenario.notes ?? '', lifeSummary: scenario.life,
+      const text = runContextText({ now: 0, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, lifeSummary: scenario.notes ? `Your notes:\n${scenario.notes}\n\n${scenario.life}` : scenario.life,
         told: (scenario.told_before ?? []).map(entry => ({ at: 0, surface: 'whatsapp', words: entry.words, kind: entry.kind })), facts: run.facts.map((fact, i) => ({ id: String(i), at: 0, kind: fact.kind, source: fact.source, summary: fact.summary })), nextCursor: null, timers: [], standingFacts: [], inventory: [] });
       for (const fact of run.facts) expect(text).toContain(fact.summary);
       for (const outcome of run.outcome) {

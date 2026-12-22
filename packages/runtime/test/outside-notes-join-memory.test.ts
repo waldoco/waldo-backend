@@ -2,7 +2,6 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { applyPromotion, claimStore, memoryPrompt, turnMemoryPrompt } from '../src/memory/claims';
-import { ownerProfilePrompt } from '../src/memory/owner-profile';
 import { workerMemoryBrief } from '../src/memory/worker-brief';
 
 // Owner ruling, 30 November 2026: what Waldo learns from mail and calendar joins standing memory on Waldo's judgment,
@@ -57,7 +56,6 @@ describe('notes learned from mail and calendar', () => {
       expect(turn).toContain(`c${batch!.id} · waldo's read] Answers mail in one batch after lunch`);
       expect(turn).toContain('neither is the owner\'s words');
       expect(turn).toContain(`c${reading!.id} · from outside content] Resting heart rate was 52 bpm on the clinic report`);
-      expect(ownerProfilePrompt(store, '')).toContain('Works with Juniper Labs on the Q1 launch');
     });
   });
 

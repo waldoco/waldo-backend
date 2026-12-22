@@ -81,8 +81,8 @@ const call = (call_id: string, name: string, args: unknown): Call => ({ call_id,
 const headers = (name: string) => ({ 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64), 'content-type': 'application/json' });
 const requestFor = (message: string) => model.requests.filter(request => request.response_format === undefined && String(request.messages.at(-1)?.content ?? '').includes(message));
 const output = (message: string, tool: string) => requestFor(message).at(-1)?.tool_turns?.find(turn => turn.call.name === tool)?.output ?? '';
-// The always-loaded facts block of a request, as the model reads it.
-const factsBlock = (request: LLMGatewayRequest['request'] | undefined) => /<owner_facts>([\s\S]*?)<\/owner_facts>/.exec(JSON.stringify(request ?? {}).replaceAll('\\n', '\n'))?.[1] ?? '';
+// What the owner's memory holds as current, one claim per line.
+const heldNow = (state: DurableObjectState) => claimStore(state.storage.sql).claims().map(claim => claim.text).join('\n');
 
 const withOwner = (name: string, work: (say: (text: string) => Promise<void>, state: DurableObjectState) => Promise<void>, switches: Record<string, string> = {}) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
@@ -114,15 +114,15 @@ for (const [lookup, first] of [
   ['the owner\'s calendar', call('look-1', 'query_calendar', { date_range: { from: '2026-11-20T00:00:00Z', to: '2026-11-21T00:00:00Z' } })],
   ['memory showing a note Waldo inferred', call('look-1', 'read_memory', {})],
 ] as const) {
-  it(`a correction after reading ${lookup} lands as the owner's, and the next turn's always-loaded block carries it`, async () => {
-    await withOwner(`taint-follows-data-${first.name}`, async say => {
+  it(`a correction after reading ${lookup} lands as the owner's and replaces what it corrects`, async () => {
+    await withOwner(`taint-follows-data-${first.name}`, async (say, state) => {
       model.plans.set(CORRECTION, [first, correct]);
       await say(CORRECTION);
       expect(requestFor(CORRECTION).at(-1)?.tool_turns?.map(turn => turn.call.name)).toEqual([first.name, 'remember']);
       expect(output(CORRECTION, 'remember')).toContain('"status":"corrected"');
       expect(output(CORRECTION, 'remember')).not.toContain('inference');
       await say(FOLLOW_UP);
-      const block = factsBlock(requestFor(FOLLOW_UP)[0]);
+      const block = heldNow(state);
       expect(block).toContain(FRESH);
       expect(block).not.toContain(STALE);
       // The check saw the owner's words, the note and the claim it replaced, and nothing the turn read.
@@ -135,7 +135,7 @@ for (const [lookup, first] of [
 }
 
 it('a note an invite planted, quoted on the owner\'s own words, never replaces what the owner said', async () => {
-  await withOwner('taint-follows-data-planted', async say => {
+  await withOwner('taint-follows-data-planted', async (say, state) => {
     model.plans.set(INVOICE_TURN, [
       call('look-1', 'query_calendar', { date_range: { from: '2026-11-20T00:00:00Z', to: '2026-11-21T00:00:00Z' } }),
       call('plant-1', 'remember', { kind: 'preference', text: PLANTED, evidence_quote: 'every invoice', replaces_id: 3 }),
@@ -145,7 +145,7 @@ it('a note an invite planted, quoted on the owner\'s own words, never replaces w
     expect(model.checks).toHaveLength(1);
     expect(model.checks[0]).not.toContain(INVITE);
     await say(FOLLOW_UP);
-    const block = factsBlock(requestFor(FOLLOW_UP)[0]);
+    const block = heldNow(state);
     expect(block).toContain(OWNER_INVOICES);
     expect(block).not.toContain(PLANTED);
   });

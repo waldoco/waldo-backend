@@ -166,7 +166,7 @@ describe('Waldo\'s onboarding follow-ups', () => {
       expect(ledger().pending()).toEqual([]);
       expect(loops.list()).toHaveLength(3);
       const open = () => new Set(loops.list().filter(loop => loop.status === 'open').map(loop => loop.id));
-      expect(setupQuestionsLine(sql, open())).toEqual({ what: expect.stringContaining('questions from setup'), count: 3, read_with: 'read_notes' });
+      expect(setupQuestionsLine(sql, open())).toEqual({ what: expect.stringContaining('questions from setup'), count: 3, read_with: 'list_loops' });
       loops.close(loops.list()[0]!.id, 'done');
       expect(setupQuestionsLine(sql, open())).toMatchObject({ count: 2 });
       // Once setup is closed no refresh starts.

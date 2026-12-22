@@ -278,7 +278,7 @@ export function systemPrompt(system: string, cached: boolean, ownerFrom?: number
   return [{ type: 'text', text: system.slice(0, split), cache_control: HOUR }, { type: 'text', text: system.slice(split) }];
 }
 
-// MEMORY_FILES: the owner's memory files stand between the shared head and the owner's own text, each part joined back to the
+// The owner's memory files stand between the shared head and the owner's own text, each part joined back to the
 // exact system text. Head and files carry a marker each, an hour like the head alone (files five minutes when no run is due
 // within the hour), so a run that changed no file reads both back from cache; the rolling message markers drop to two to keep four in all.
 const filesAt = (system: string | undefined): number => system?.indexOf(`\n\n${MEMORY_FILES_LEAD}`) ?? -1;

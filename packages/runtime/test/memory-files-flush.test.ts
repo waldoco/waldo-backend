@@ -4,7 +4,6 @@ import { afterEach, expect, it } from 'vitest';
 import { WALDO_CHAT_MODEL } from '@waldo/contracts';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { createOwnerResponder } from '../src/channels/owner-turn';
-import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { canonicalOwnerConversationStore } from '../src/conversation/canonical-owner-store';
 import { COMPACTION, COMPACTION_INSTRUCTION } from '../src/conversation/compaction';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
@@ -41,7 +40,7 @@ const run = (name: string, failFlush: boolean, check: (seen: Readonly<{ logs: Tu
     Object.assign(COMPACTION, { enabled: true, budgetTokens: BUDGET, minOwnerRows: 2, minIntervalMs: 0 });
     const sql = state.storage.sql;
     const store = claimStore(sql);
-    const files = ownerMemoryFiles(sql, store, () => waldoNotesBook(sql).read(), () => WALDO_CHAT_MODEL);
+    const files = ownerMemoryFiles(state.storage, store, () => WALDO_CHAT_MODEL);
     const storage = storageOf();
     const logs: TurnLogEntry[] = [], flushes: LLMGatewayRequest['request'][] = [], summaryAtWrite: boolean[] = [];
     const gateway: LLMGatewayAdapter = { async complete({ request }) {
@@ -96,7 +95,7 @@ it('a files step that fails writes no summary, so the span stays in view for the
 it.each([[true], [false]] as const)('a span that may carry outside text (%s) marks the line the flush writes', async (outside) => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`memory-files-flush-outside-${outside}`)), async (_instance, state) => {
     const sql = state.storage.sql;
-    const files = ownerMemoryFiles(sql, claimStore(sql), () => waldoNotesBook(sql).read(), () => WALDO_CHAT_MODEL);
+    const files = ownerMemoryFiles(state.storage, claimStore(sql), () => WALDO_CHAT_MODEL);
     const { flushToMemoryFiles } = await import('../src/conversation/files-flush');
     const { buildSessionState } = await import('@waldo/contracts');
     const { sanitise } = await import('../src/scribe/sanitiser');
