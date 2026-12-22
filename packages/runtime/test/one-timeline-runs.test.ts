@@ -315,4 +315,28 @@ describe('the runs Waldo starts read the owner\'s one timeline', { timeout: 60_0
       expect(toldIn(run)).toContain(DELIVERED);
     }, { surface: 'whatsapp', env: { WALDO_COMPACTION: 'off', WALDO_HISTORY_BUDGET_TOKENS: '600' } });
   });
+
+  // Once the chain is past the budget and the owner is quiet, only runs read it. A cut that moved with every message Waldo sent
+  // would change the first history row each time, so no run would read the history back from the provider's cache.
+  it('while the owner is quiet, runs past the history budget keep one cut, so each reads the last one\'s history back', async () => {
+    const name = 'one-timeline-quiet-cut';
+    await withOwner(name, async (owner, state) => {
+      const jobs = () => loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
+      for (let at = 1; at <= 11; at += 1) { vi.setSystemTime(NOW + at * 60_000); await saysOnWhatsApp(owner, `Long note ${at}: ${'x'.repeat(9_000)}`); }
+      const starts: string[] = [];
+      for (let run = 1; run <= 3; run += 1) {
+        vi.setSystemTime(NOW + (20 + run * 10) * 60_000);
+        const said = model.speak = `Update ${run}: ${'y'.repeat(3_500)}`;
+        await jobs().arm({ id: `follow_up:quiet:${run}`, kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Look in on the deck.', set_by: 'model' });
+        await passes(owner, state, () => wire.whatsappTexts.includes(said));
+        await arrive(owner, state, said);
+        await passes(owner, state, () => canonicalRows(state).some(row => row.modelPayload.includes(said)));
+        const history = runCalls().at(-1)!.request.messages.slice(0, -1).map(message => String(message.content));
+        if (run > 1) expect(history.join('\n')).toContain(`Update ${run - 1}:`);
+        expect(history.join('\n'), 'the chain is past the budget').not.toContain('Long note 1:');
+        starts.push(/Long note \d+/.exec(history.join('\n'))![0]);
+      }
+      expect(new Set(starts).size, starts.join(', ')).toBe(1);
+    }, { surface: 'whatsapp', env: { WALDO_COMPACTION: 'off', WALDO_HISTORY_BUDGET_TOKENS: '20000' } });
+  });
 });

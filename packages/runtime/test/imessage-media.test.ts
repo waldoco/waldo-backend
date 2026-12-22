@@ -1,3 +1,4 @@
+import { wholePrompt } from './helpers/openai-wire';
 import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
@@ -14,7 +15,8 @@ import { SimulatedHost } from './helpers/imessage-sim-host';
 // reaches the model with its caption, a voice note reaches it as a transcript, or the owner gets one fixed reply. Photon, the directory and the model are all answered in-isolate.
 
 const proof = vi.hoisted(() => ({ turns: [] as string[] }));
-vi.mock('openai', () => ({ default: class { responses = { create: async (input: any) => {
+vi.mock('openai', () => ({ default: class { responses = { create: async (sent: any) => {
+  const input: any = wholePrompt(sent);
   const format = input.text?.format?.name;
   if (!format) proof.turns.push(JSON.stringify(input.input ?? ''));
   return { id: 'scripted', output: [], output_text: format === 'claim_ops' ? '{"add":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : format ? '{}' : 'Scripted owner reply.', usage: { input_tokens: 1, output_tokens: 1 } };

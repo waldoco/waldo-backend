@@ -265,7 +265,7 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
     const result = await new RuntimeLLMProvider({ gateway: gateway ?? ownerModelGateway(access, { timeoutMs: OWNER_TURN_CALL_TIMEOUT_MS }), circuitBreaker: health }).complete({
       trigger: 'user_message',
       // Past the spend line the small model is the attempt's main model, routed as one: provider cache and full output room.
-      policy: claim.small ? ownerRoutePolicy(auxiliary, auxiliary, access) : ownerRoutePolicy(model, chat, access),
+      policy: claim.small ? ownerRoutePolicy(auxiliary, chat, access, true) : ownerRoutePolicy(model, chat, access),
       renderRequest: ({ step }) => {
         // A deep brief plans on the chat model; a call that falls over to another provider's model keeps that model's own effort.
         const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};

@@ -131,7 +131,7 @@ describe('a Mac result follow-up on a directory-backed deploy', () => {
       await vi.waitFor(() => expect(sent).toContain('Mac request request_fixture: completed (exit code 0).\nFixture result summary.'), { timeout: 8_000, interval: 50 });
       const request = model.requests.find(sent => sent.includes('Report this Mac result briefly'));
       expect(request).toContain(`Authenticated owner ${PRINCIPAL}`);
-      expect((JSON.parse(request!) as { prompt_cache_key?: string }).prompt_cache_key).toBe(`waldo:${PRINCIPAL}`);
+      expect((JSON.parse(request!) as { prompt_cache_key?: string }).prompt_cache_key).toBe('waldo:owners');
       expect(request).not.toContain('prn_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
       expect(request).toContain('Knee physio exercises every morning');
       // A Telegram-only owner reads it on Telegram; one who also uses the app reads it in the app, and Telegram has a copy.

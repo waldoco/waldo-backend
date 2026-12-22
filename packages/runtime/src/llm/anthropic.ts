@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { validModelCredential } from './credential-shape';
 import { ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_OPUS_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER, MODEL_REASONING, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMHistoryRound, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
-import { OUTPUT_ITEM_PROVIDER, outputItemProvider, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice, providerErrorLabel } from './provider';
+import { OUTPUT_ITEM_PROVIDER, outputItemProvider, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice, providerErrorLabel, SPEND_LIMIT_REACHED, spendLimitReached } from './provider';
 import type { ReplyDeltaSink } from '../conversation/reply-stream';
 import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS, OWNER_TEXT_LEAD, MEMORY_FILES_LEAD } from '../prompt/messaging-behavior';
 import { callTimeLeftMs, FIRST_TOKEN_TIMEOUT_MS, MODEL_CALL_TIMEOUT_MS } from './time-budget';
@@ -176,11 +176,12 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
       // Only identifiers cross into the trace (status, the API's error type); the provider's message can quote the request.
       // A failure with no HTTP answer (a refused connection, a client fault) names its error class, so the reason is never blank.
       const status = error instanceof Anthropic.APIError && typeof error.status === 'number' ? error.status : undefined;
-      const errorType = error instanceof Anthropic.APIError && typeof error.type === 'string' ? providerErrorLabel(error.type) : undefined;
+      const outOfSpend = error instanceof Anthropic.APIError && spendLimitReached(error.type, error.message);
+      const errorType = outOfSpend ? SPEND_LIMIT_REACHED : error instanceof Anthropic.APIError && typeof error.type === 'string' ? providerErrorLabel(error.type) : undefined;
       const detail = ` (${[status, errorType].filter((part) => part !== undefined).join(' ') || (error instanceof Error ? error.constructor.name : typeof error)})`;
       const retry = error instanceof Anthropic.APIError ? retryAdvice(error.headers) : undefined;
-      const wireRejected = error instanceof Anthropic.APIError && error.status === 400;
-      return { ok: false, code: anthropicErrorCode(error), error: `Anthropic request failed${detail}`, ...(status !== undefined ? { status } : {}), ...(errorType !== undefined ? { errorType } : {}), ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true } : {}), ...(searched.length > 0 ? { spent: searchSpent } : {}) };
+      const wireRejected = error instanceof Anthropic.APIError && error.status === 400 && !outOfSpend;
+      return { ok: false, code: outOfSpend ? 'auth_failed' : anthropicErrorCode(error), error: `Anthropic request failed${detail}`, ...(status !== undefined ? { status } : {}), ...(errorType !== undefined ? { errorType } : {}), ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true } : {}), ...(searched.length > 0 ? { spent: searchSpent } : {}) };
     } finally {
       clearTimeout(timeout);
       input.runScope?.signal.removeEventListener('abort', abortRun);
