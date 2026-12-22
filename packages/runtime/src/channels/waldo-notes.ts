@@ -1,4 +1,5 @@
-import { holdsIn } from '../memory/forget-guard';
+import { claimStore } from '../memory/claims';
+import { heldTopicsOf, holdsIn } from '../memory/forget-guard';
 import { linesOf, memoryFiles, type MemoryFiles, type MemoryLine } from '../memory/memory-files';
 import { STANDING_GOAL_LINES } from '../onboarding/know-the-owner';
 
@@ -87,13 +88,13 @@ const forgetMovedLines = (sql: Sql, carries: (text: string) => boolean): void =>
 // A forget clears the whole page when it carries what is forgotten: the page is one piece of Waldo's prose, so cutting a phrase
 // out of it could leave a sentence that still says it. What else the page held is moved to the files first, so a forget that
 // comes before the owner's first copy takes only what it names.
-export const forgetWaldoNotes = (storage: Pick<DurableObjectStorage, 'sql' | 'transactionSync'>, texts: readonly string[], at: string, heldTopics: () => readonly string[] = () => []): number => {
+export const forgetWaldoNotes = (storage: Pick<DurableObjectStorage, 'sql' | 'transactionSync'>, texts: readonly string[], at: string): number => {
   const { sql } = storage, topics = [...new Set(texts.map(text => text.trim()).filter(Boolean))];
   if (!topics.length || !exists(sql)) return 0;
   const carries = holdsIn(topics), book = waldoNotesBook(sql);
   storage.transactionSync(() => {
     const page = book.read(), clear = carries(page.text);
-    if (clear) moveOldNotes(storage, memoryFiles(sql), () => [...topics, ...heldTopics()], Date.now());
+    if (clear) moveOldNotes(storage, memoryFiles(sql), () => [...topics, ...heldTopicsOf(claimStore(sql))], Date.now());
     forgetMovedLines(sql, carries);
     if (clear) book.write({ text: '', revision: page.revision, by: 'forget', outside: false, at });
   });
