@@ -13,8 +13,8 @@ export type ContextBudget = Readonly<{
   ceilingTokens: number;
   // The share of the history budget a stepped cut keeps.
   steppedTarget: number;
-  // Past as many characters of tool results as the history holds, every result but the latest few is cleared, as
-  // Anthropic's tool result clearing does.
+  // Past this many characters of tool results in one turn, every result but the latest few is cleared, as Anthropic's tool
+  // result clearing does. It follows the model's window, not the history setting: a shorter history never costs a run its reads.
   clearAtChars: number;
   keepLatest: number;
   // WHATS_NEW: the characters of quoted product copy an owner turn's "what's new" section reads.
@@ -41,7 +41,7 @@ const KEYS = Object.keys(CONTEXT_BUDGET_SETTINGS) as Setting[];
 export const contextBudget = (env: object, model: ModelName = WALDO_CHAT_MODEL): ContextBudget => {
   const set = Object.fromEntries(KEYS.map((key) => [key, read(env, key) ?? DEFAULTS[key]])) as Record<Setting, number>;
   const usable = usableContextTokens(model), historyTokens = conversationInputBudgetTokens(model, set.historyTokens);
-  return { ...set, historyTokens, ceilingTokens: usable, clearAtChars: Math.floor(historyTokens * BYTES_PER_TOKEN_EST) };
+  return { ...set, historyTokens, ceilingTokens: usable, clearAtChars: Math.floor(conversationInputBudgetTokens(model) * BYTES_PER_TOKEN_EST) };
 };
 
 export const CONTEXT_BUDGET: ContextBudget = contextBudget({});

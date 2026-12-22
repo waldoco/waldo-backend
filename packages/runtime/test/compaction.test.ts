@@ -140,13 +140,15 @@ describe('compaction', () => {
     expect(windowModelMessages(tree.modelContext('a40'), 2_000).stats.dropped).toBeGreaterThan(0);
   });
 
-  it('is due only when the window dropped or ran near the budget, enough owner rows arrived, and the last attempt is old', () => {
+  it('is due only when the window dropped rows, or ran near the budget with enough owner rows, and the last attempt is old', () => {
     const settings = { ...COMPACTION, minOwnerRows: 3, minIntervalMs: 1_000 };
     const stats = { dropped: 0, estimated_tokens: 71, budget_tokens: 100 };
     expect(compactionDue({ stats, ownerRows: 3, lastAttemptAt: null, now: 10_000 }, settings)).toBe(true);
     expect(compactionDue({ stats: { ...stats, estimated_tokens: 70 }, ownerRows: 3, lastAttemptAt: null, now: 10_000 }, settings)).toBe(false);
     expect(compactionDue({ stats: { ...stats, estimated_tokens: 1, dropped: 1 }, ownerRows: 3, lastAttemptAt: null, now: 10_000 }, settings)).toBe(true);
     expect(compactionDue({ stats, ownerRows: 2, lastAttemptAt: null, now: 10_000 }, settings)).toBe(false);
+    // Rows the window dropped are in no summary yet, so they are summarised however few messages the owner wrote.
+    expect(compactionDue({ stats: { ...stats, dropped: 1 }, ownerRows: 1, lastAttemptAt: null, now: 10_000 }, settings)).toBe(true);
     expect(compactionDue({ stats, ownerRows: 3, lastAttemptAt: 9_001, now: 10_000 }, settings)).toBe(false);
     expect(compactionDue({ stats, ownerRows: 3, lastAttemptAt: 9_000, now: 10_000 }, settings)).toBe(true);
     const tree = chain(4);

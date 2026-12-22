@@ -44,6 +44,14 @@ it('routes a Claude owner turn to Sonnet with the provider cache, then to Terra'
   expect(route!.floor).toBe('template');
 });
 
+it('routes Waldo\'s own work past the spend line to Haiku with the provider cache, then to Luna, never back to a full-price model', () => {
+  const [route] = ownerRoutePolicy(ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, both, true).routes;
+  expect(route!.primary).toEqual({ provider: ANTHROPIC_PROVIDER, model: ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, cache: 'anthropic_native', max_tokens: 16_000 });
+  expect(route!.fallback).toEqual([{ provider: OPENAI_PROVIDER, model: OPENAI_GPT_6_LUNA_MODEL, cache: 'none', max_tokens: 4096 }]);
+  const [other] = ownerRoutePolicy(OPENAI_GPT_6_LUNA_MODEL, OPENAI_GPT_6_1_TERRA_MODEL, both, true).routes;
+  expect(other!.fallback.map(step => step.model)).toEqual([ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL]);
+});
+
 it('routes a Claude side job to Haiku, then to Luna', () => {
   const [route] = ownerRoutePolicy(ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, both).routes;
   expect(route!.primary).toEqual({ provider: ANTHROPIC_PROVIDER, model: ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, cache: 'none', max_tokens: 4096 });

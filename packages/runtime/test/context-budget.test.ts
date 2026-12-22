@@ -10,7 +10,7 @@ import { BYTES_PER_TOKEN_EST, steppedWindowStart } from '../src/conversation/win
 import { usableContextTokens, WALDO_CHAT_MODEL, WORKERS_AI_GEMMA_4_26B_MODEL } from '@waldo/contracts';
 
 describe('contextBudget', () => {
-  // The model's window bounds every call; history is a cost choice inside it, and in-turn results clear past the same size.
+  // The model's window bounds every call; history is a cost choice inside it, and a turn's own tool results never clear earlier because the history is shorter.
   it('derives every size from the active model, with history at the cost choice', () => {
     const usable = usableContextTokens(WALDO_CHAT_MODEL);
     expect(CONTEXT_BUDGET).toEqual({
@@ -29,7 +29,7 @@ describe('contextBudget', () => {
 
   it('reads each tunable size from its own setting', () => {
     const set = { WALDO_HISTORY_BUDGET_TOKENS: '200000', WALDO_STEPPED_WINDOW_TARGET: '0.6', WALDO_TOOL_RESULTS_KEEP_LATEST: '2', WALDO_WHATS_NEW_CHARS: '900' };
-    expect(contextBudget(set)).toMatchObject({ historyTokens: 200_000, steppedTarget: 0.6, clearAtChars: Math.floor(200_000 * BYTES_PER_TOKEN_EST), keepLatest: 2, whatsNewChars: 900 });
+    expect(contextBudget(set)).toMatchObject({ historyTokens: 200_000, steppedTarget: 0.6, clearAtChars: CONTEXT_BUDGET.clearAtChars, keepLatest: 2, whatsNewChars: 900 });
     expect(Object.values(CONTEXT_BUDGET_SETTINGS).sort()).toEqual(Object.keys(set).sort());
   });
 
@@ -59,7 +59,10 @@ describe('contextBudget', () => {
       for (const name of Object.values(CONTEXT_BUDGET_SETTINGS)) expect(vars[name], name).toBeDefined();
       const read = contextBudget(vars);
       for (const [key, name] of Object.entries(CONTEXT_BUDGET_SETTINGS)) expect(read[key as keyof typeof read], name).toBe(Number(vars[name]));
-      expect(read.historyTokens).toBe(120_000);
+      // About 25K real tokens after a cut and about 50K at most (the estimate runs about a quarter low), with the older part
+      // in the summary: every run rewrites this at the cache-write rate when the owner's last call is over an hour old.
+      expect([read.historyTokens, read.steppedTarget]).toEqual([40_000, 0.5]);
+      expect(read.clearAtChars).toBe(CONTEXT_BUDGET.clearAtChars);
     }
   });
 });

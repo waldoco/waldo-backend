@@ -8,7 +8,8 @@ import {
   type ModelName,
 } from '@waldo/contracts';
 import { fromOpenAIStrictArguments, openAIStrictParameters } from './strict-schema';
-import { outputItemProvider, providerErrorLabel, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice } from './provider';
+import { MEMORY_FILES_LEAD, OWNER_TEXT_LEAD } from '../prompt/messaging-behavior';
+import { outputItemProvider, providerErrorLabel, SPEND_LIMIT_REACHED, spendLimitReached, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice } from './provider';
 import type { ReplyDeltaSink } from '../conversation/reply-stream';
 import { callTimeLeftMs, FIRST_TOKEN_TIMEOUT_MS, MODEL_CALL_TIMEOUT_MS } from './time-budget';
 
@@ -79,14 +80,15 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
     const searchSpent = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_write_input_tokens: 0 };
     let billedRounds = 0;
     try {
+      const owner = ownerPart(input.request.system);
       const body: OpenAI.Responses.ResponseCreateParamsNonStreaming = {
           model: input.request.model,
-          instructions: input.request.system,
-          input: responsesInput(input.request),
+          instructions: owner ? owner.shared : input.request.system,
+          input: owner ? withCacheBreakpoints(owner, input.request) : responsesInput(input.request),
           max_output_tokens: input.request.max_tokens,
           store: false,
           reasoning: { effort, summary: 'auto' },
-          ...(input.request.cache_key ? { prompt_cache_key: input.request.cache_key } : {}),
+          ...(input.request.cache_key ? { prompt_cache_key: owner ? OWNERS_CACHE_KEY : input.request.cache_key } : {}),
           ...(input.request.tools || input.request.web_search ? { tools: [
             ...functionTools(input.request),
             ...(input.request.web_search ? [hostedWebSearch(input.request.web_search)] : []),
@@ -162,12 +164,13 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
       // Only identifiers cross into the trace (status, provider error code, offending parameter name); the provider's message can quote the request.
       // A failure with no HTTP answer (a refused connection, a client fault) names its error class, so the reason is never blank.
       const status = error instanceof OpenAI.APIError && typeof error.status === 'number' ? error.status : undefined;
-      const errorType = error instanceof OpenAI.APIError ? providerErrorLabel(error.code ?? error.type) : undefined;
+      const outOfSpend = error instanceof OpenAI.APIError && spendLimitReached(error.code ?? error.type, error.message);
+      const errorType = outOfSpend ? SPEND_LIMIT_REACHED : error instanceof OpenAI.APIError ? providerErrorLabel(error.code ?? error.type) : undefined;
       const parts = error instanceof OpenAI.APIError ? [error.status, error.code, error.param].filter((part) => part !== undefined && part !== null && part !== '') : [];
       const detail = ` (${parts.join(' ') || (error instanceof Error ? error.constructor.name : typeof error)})`;
       const retry = error instanceof OpenAI.APIError ? retryAdvice(error.headers) : undefined;
-      const wireRejected = error instanceof OpenAI.APIError && error.status === 400;
-      return { ok: false, code: openAIErrorCode(error), error: `OpenAI request failed${detail}`, ...(status !== undefined ? { status } : {}), ...(errorType !== undefined ? { errorType } : {}), ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true } : {}), ...(billedRounds > 0 ? { spent: searchSpent } : {}) };
+      const wireRejected = error instanceof OpenAI.APIError && error.status === 400 && !outOfSpend;
+      return { ok: false, code: outOfSpend ? 'auth_failed' : openAIErrorCode(error), error: `OpenAI request failed${detail}`, ...(status !== undefined ? { status } : {}), ...(errorType !== undefined ? { errorType } : {}), ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true } : {}), ...(billedRounds > 0 ? { spent: searchSpent } : {}) };
     } finally {
       clearTimeout(timeout);
       input.runScope?.signal.removeEventListener('abort', abortRun);
@@ -299,6 +302,37 @@ function replayable(item: Record<string, unknown>, searchDeclared: boolean): Rec
   if (item.type === 'tool_search_call' || item.type === 'tool_search_output') return [];
   if (item.type === 'function_call' && 'namespace' in item) { const { namespace: _namespace, ...call } = item; return [call]; }
   return [item];
+}
+
+// Where a request holds the owner's own text after the head every owner shares: the shared part, then the owner's, which
+// always opens with one of two fixed leads.
+type OwnerPart = Readonly<{ shared: string; lead: string; rest: string }>;
+function ownerPart(system: string | undefined): OwnerPart | null {
+  for (const lead of [MEMORY_FILES_LEAD, OWNER_TEXT_LEAD]) {
+    const at = system?.indexOf(`\n\n${lead}`) ?? -1;
+    if (at > 0) return { shared: system!.slice(0, at), lead, rest: system!.slice(at + 2 + lead.length) };
+  }
+  return null;
+}
+
+// The routed models cache a request only up to a breakpoint, and by itself OpenAI places one, at the end of the newest message.
+// A run's newest message is its own, so without more marks the next run reads nothing back and pays to write the head and the
+// whole history again. Three marks fix that, within the four writes a request may make: the end of what every owner shares,
+// the end of the owner's own text, and the last user message before the newest one, where the next request's history still
+// agrees with this one's. `instructions` takes no mark, so the shared head ends on the fixed lead that opens the owner's part.
+// The generation after the routed models moves `instructions` after the input and never caches them; a pin change to one must
+// send the shared head as the first developer block instead. https://developers.openai.com/api/docs/guides/prompt-caching (read 22 December 2026).
+// OpenAI also keeps caches apart by key, so requests that open with the shared head go under one key. An owner's own text and
+// history match only a request that repeats them byte for byte.
+const OWNERS_CACHE_KEY = 'waldo:owners';
+const marked = (text: string): OpenAI.Responses.ResponseInputContent => ({ type: 'input_text', text, prompt_cache_breakpoint: { mode: 'explicit' } }) as unknown as OpenAI.Responses.ResponseInputContent;
+function withCacheBreakpoints(owner: OwnerPart, request: LLMGatewayRequest['request']): OpenAI.Responses.ResponseInputItem[] {
+  const input = responsesInput(request), items: OpenAI.Responses.ResponseInputItem[] = typeof input === 'string' ? [{ role: 'user', content: input }] : [...input ?? []];
+  const users = items.flatMap((item, index) => 'role' in item && item.role === 'user' ? [index] : []);
+  const history = users.at(-2);
+  const item = history === undefined ? undefined : items[history];
+  if (item && 'content' in item && typeof item.content === 'string') items[history!] = { role: 'user', content: [marked(item.content)] };
+  return [{ role: 'developer', content: [marked(owner.lead), ...(owner.rest.trim() ? [marked(owner.rest)] : [])] }, ...items];
 }
 
 function responsesInput(request: LLMGatewayRequest['request']): OpenAI.Responses.ResponseCreateParams['input'] {

@@ -51,15 +51,16 @@ export const windowModelMessages = (
 
 // A provider reads a request back from its cache only up to the first byte that differs, so a window that drops its oldest
 // row every turn makes every turn a full miss. The stepped window holds its start: it keeps the rows from `from` while they
-// fit the budget, and past it cuts once, keeping the newest row and the rows before it that fit in `target` of the budget (in
-// the budget, beside a newest row longer than that), so the turns until the next cut all begin with the same rows.
-// Returns the index of the first row kept; the newest row is always kept.
+// fit the budget, and past it cuts once, keeping the rows that fit in `target` of the budget, so the turns until the next cut all
+// begin with the same rows. The newest row is the message being answered, not history: it is always kept and never counted, so a
+// run that brings a long mail reads the same history as one that brings a line (the whole call has its own ceiling).
+// Returns the index of the first row kept.
 export const steppedWindowStart = (costs: readonly number[], budgetTokens: number, from: number, target: number): number => {
-  const after = (start: number) => costs.slice(start).reduce((sum, cost) => sum + cost, 0);
+  const history = costs.slice(0, -1), after = (start: number) => history.slice(start).reduce((sum, cost) => sum + cost, 0);
   if (after(0) <= budgetTokens) return 0;
   if (from > 0 && from < costs.length && after(from) <= budgetTokens) return from;
-  let start = costs.length - 1, tokens = costs[start]!;
-  const limit = Math.min(budgetTokens, tokens + budgetTokens * target);
+  let start = history.length, tokens = 0;
+  const limit = budgetTokens * target;
   while (start > 0 && tokens + costs[start - 1]! <= limit) tokens += costs[--start]!;
   return start;
 };
