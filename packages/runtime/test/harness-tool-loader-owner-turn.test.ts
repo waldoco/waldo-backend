@@ -1,3 +1,4 @@
+import { wholePrompt } from './helpers/openai-wire';
 import { setHealthModelUse } from '../src/ingress/health-consent';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
@@ -115,7 +116,7 @@ describe('the cached prefix from one owner message to the next, on the real owne
     const turns = await ownerTurns(`prefix-${label.replaceAll(' ', '-').replaceAll(',', '')}`, flags, said);
     const [first, second] = [turns[0]![0], turns[1]![0]];
     expect(first && second, 'both messages reached the model with tools').toBeTruthy();
-    const [a, b] = [await openAIBody(sent(first!)), await openAIBody(sent(second!))];
+    const [a, b] = [wholePrompt(await openAIBody(sent(first!))), wholePrompt(await openAIBody(sent(second!)))] as Record<string, unknown>[] as [Record<string, unknown>, Record<string, unknown>];
     expect(bytes(b.tools)).toBe(bytes(a.tools));
     expect(JSON.stringify(b.tools)).toBe(JSON.stringify(a.tools));
     expect(b.instructions).toBe(a.instructions);

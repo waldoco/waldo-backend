@@ -1,6 +1,6 @@
 import type { Provider } from '@waldo/contracts';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
-import type { LLMAttempt } from './provider';
+import { SPEND_LIMIT_REACHED, type LLMAttempt } from './provider';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 
@@ -15,7 +15,7 @@ const table = (sql: Sql): Sql => {
   return sql;
 };
 
-// A provider that refuses the key stays refused until someone replaces it, so its refusals are one incident: the first opens
+// A provider that refuses the key, or whose spend limit is reached, stays refused until someone replaces the key or raises it, so its refusals are one incident: the first opens
 // it and is logged once for ops, the rest stay quiet, and the next call that provider answers closes it. A refusal the
 // fallback provider covered still counts. Returns the incidents this call opened.
 export function observeModelAuth(sql: Sql, attempts: readonly LLMAttempt[], now: number, log: (entry: TurnLogEntry) => void): readonly ModelAuthIncident[] {
@@ -25,7 +25,9 @@ export function observeModelAuth(sql: Sql, attempts: readonly LLMAttempt[], now:
     else if (attempt.outcome === 'failure' && attempt.code === 'auth_failed'
       && table(sql).exec('INSERT INTO model_auth_incidents (provider, since) VALUES (?, ?) ON CONFLICT (provider) DO NOTHING', attempt.provider, now).rowsWritten > 0) {
       opened.push({ provider: attempt.provider, since: now });
-      log({ trace: `model-auth:${attempt.provider}:${now}`, hop: 'model_auth_failed', ms: 0, ok: false, code: 'auth_failed', provider: attempt.provider });
+      log({ trace: `model-auth:${attempt.provider}:${now}`, hop: 'model_auth_failed', ms: 0, ok: false, code: 'auth_failed', provider: attempt.provider, ...(attempt.error_type === SPEND_LIMIT_REACHED ? { detail: SPEND_LIMIT_REACHED } : {}) });
+      // One line at error level, so the crossing is seen the hour it happens instead of read off a bill.
+      if (attempt.error_type === SPEND_LIMIT_REACHED) console.error(JSON.stringify({ event: 'provider_spend_limit_reached', provider: attempt.provider }));
     }
   }
   return opened;

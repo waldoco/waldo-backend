@@ -1,3 +1,4 @@
+import { wholePrompt } from './helpers/openai-wire';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
 import { workspaceStore, type WorkspaceState, type WorkspaceStore } from '@waldo/workspace';
@@ -9,6 +10,7 @@ const dataText=(value:unknown):string=>{const parts:string[]=[];const walk=(v:un
 vi.mock('../src/channels/telegram-api',async(load)=>({...await load<typeof import('../src/channels/telegram-api')>(),createTelegramCaller:()=>async(method:string)=>method==='getMe'?{username:'fixture_bot'}:method==='sendMessage'?{message_id:1}:true}));
 vi.mock('../src/channels/workspace-host',async(load)=>({...await load<typeof import('../src/channels/workspace-host')>(),workspaceOwnerHost:async()=>seen.store!}));
 vi.mock('openai',()=>({default:class {responses={create:async(body:{instructions:string;input:unknown;text?:{format?:{name:string}};tools?:Array<{name:string}>})=>{
+ body=wholePrompt(body);
  const format=body.text?.format?.name;
  if(format) return {id:'fixture-format',output_text:format==='task_source_scope'?'{"decision":"retain","sources":[]}':format==='claim_ops'?'{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}':format==='reaction'?'{"reaction":"👌"}':'{}',output:[],usage:{input_tokens:1,output_tokens:1}};
  seen.requests.push(structuredClone(body));

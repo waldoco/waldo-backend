@@ -1,3 +1,4 @@
+import { wholePrompt } from './helpers/openai-wire';
 import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
 import { skipBaselines } from './helpers/baseline-clock';
@@ -41,7 +42,8 @@ import { MAIL_ONLY_GOOGLE } from './helpers/google-grant';
 // A progress_note call is the progress writer: it answers the next scripted note, after progressHold if one is set.
 const proof = vi.hoisted(() => ({ turns: [] as string[], systems: [] as string[], reply: 'Scripted owner reply.', hold: null as null | (() => Promise<void>), outputs: [] as any[][],
   notes: [] as (string | null)[], progressInputs: [] as string[], progressHold: null as null | (() => Promise<void>), googleDead: false, moved: [] as string[] }));
-vi.mock('openai', () => ({ default: class { responses = { create: async (input: any) => {
+vi.mock('openai', () => ({ default: class { responses = { create: async (sent: any) => {
+  const input: any = wholePrompt(sent);
   const format = input.text?.format?.name;
   if (!format) { proof.turns.push(JSON.stringify(input.input ?? '')); proof.systems.push(String(input.instructions ?? '')); if (proof.hold) { const h = proof.hold; proof.hold = null; await h(); } }
   if (format === 'progress_note') {

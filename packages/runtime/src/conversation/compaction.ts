@@ -154,11 +154,10 @@ export const compactedHistory = (tree: ConversationTree, leafId: string, startRe
 export const ownerRowsSince = (tree: ConversationTree, leafId: string, since: number | null): number =>
   tree.path(leafId).filter((entry) => entry.role === 'user' && entry.inputOrigin === 'owner' && (since === null || (entry.createdAt ?? 0) > since)).length;
 
-// Whether a chain should compact now: the last turn dropped rows or crossed the trigger fraction, enough owner rows have
-// arrived since the live summary, and the last attempt, success or failure, is older than the interval.
+// Whether a chain should compact now: the last turn dropped rows, which no summary holds yet, or it crossed the trigger fraction
+// with enough owner rows since the live summary; and the last attempt, success or failure, is older than the interval.
 export const compactionDue = (input: Readonly<{ stats: Pick<ConversationWindowStats, 'dropped' | 'estimated_tokens' | 'budget_tokens'>; ownerRows: number; lastAttemptAt: number | null; now: number }>, settings: CompactionSettings = COMPACTION): boolean =>
-  (input.stats.dropped > 0 || input.stats.estimated_tokens > settings.triggerFraction * input.stats.budget_tokens)
-  && input.ownerRows >= settings.minOwnerRows
+  (input.stats.dropped > 0 || (input.stats.estimated_tokens > settings.triggerFraction * input.stats.budget_tokens && input.ownerRows >= settings.minOwnerRows))
   && (input.lastAttemptAt === null || input.now - input.lastAttemptAt >= settings.minIntervalMs);
 
 // sources[i] is the row input[i] was made from: the live summary's row first when there is one, then the span rows carried.
