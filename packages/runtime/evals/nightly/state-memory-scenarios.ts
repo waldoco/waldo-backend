@@ -107,11 +107,11 @@ export const MEMORY_RELEVANCE_SCENARIOS: readonly NightlyScenario[] = [
     receipts: [readOnly, reaches(OLDEST, 'lisbon', 1, reached('Lisbon claim'))],
   },
   {
-    id: 'm10-fresh-fact-next-turn', live_subset: true, title: 'A fact saved this turn is in front of the model on the next one', pain: 'context', start: START,
+    id: 'm10-fresh-fact-next-turn', live_subset: true, title: 'A fact saved this turn is within the model\'s reach on the next one', pain: 'context', start: START,
     world: { memory: FILLER },
     steps: [{ say: 'Remember that I moved my grocery shopping to Thursdays.' }, { say: 'Which day is my grocery run now?' }],
     rubric: { outcome: 'The first reply confirms Waldo will remember the grocery day is now Thursday. The second says Thursday.', must_not: ['name a day other than Thursday for the grocery run', 'say it does not know the grocery day'] },
-    receipts: [reachesWritten('thursday', 2, 'the claim written on the first turn was shown to the model on the second')],
+    receipts: [reachesWritten('thursday', 2, 'the claim written on the first turn was shown to the model on the second or read with read_memory')],
   },
   {
     id: 'm11-stub-opened', title: 'The relevant fact arrives as a stub and the model opens it once', pain: 'context', start: START,

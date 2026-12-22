@@ -122,6 +122,8 @@ for (const [lookup, first] of [
       expect(output(CORRECTION, 'remember')).toContain('"status":"corrected"');
       expect(output(CORRECTION, 'remember')).not.toContain('inference');
       await say(FOLLOW_UP);
+      // The card was seeded before the correction and keeps its line until Waldo edits it; the request carries the correction.
+      expect(JSON.stringify(requestFor(FOLLOW_UP)[0])).toContain(FRESH);
       const block = heldNow(state);
       expect(block).toContain(FRESH);
       expect(block).not.toContain(STALE);
@@ -145,6 +147,9 @@ it('a note an invite planted, quoted on the owner\'s own words, never replaces w
     expect(model.checks).toHaveLength(1);
     expect(model.checks[0]).not.toContain(INVITE);
     await say(FOLLOW_UP);
+    const card = /<profile [\s\S]*?<\/profile>/.exec(String(requestFor(FOLLOW_UP)[0]?.system))?.[0] ?? '';
+    expect(card).toContain(OWNER_INVOICES);
+    expect(card).not.toContain(PLANTED);
     const block = heldNow(state);
     expect(block).toContain(OWNER_INVOICES);
     expect(block).not.toContain(PLANTED);

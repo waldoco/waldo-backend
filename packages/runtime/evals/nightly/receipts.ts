@@ -155,13 +155,14 @@ export const reaches = (claimId: number, needle: string, turn: number, why: stri
   holds: (trial) => shownClaimIds(trial, turn).has(claimId) || readMemoryOutputs(trial).some((output) => output.includes(needle.toLowerCase())),
 });
 
-// A claim that was written this trial and is active: the one a turn later must reach. Matches by its words, since its id is the store's.
+// A claim that was written this trial and is active: the one a turn later must reach, shown on that turn or read with
+// read_memory, which can only carry it once it is written. Matches by its words, since its id is the store's.
 export const reachesWritten = (needle: string, turn: number, why: string): Receipt => ({
   why,
   memory_store: true,
   holds: (trial) => {
     const rows = ((trial.final_state as { memory?: { id: number; text: string; status: string; seeded: boolean }[] }).memory ?? []).filter((claim) => !claim.seeded && (claim.status === 'active' || claim.status === 'promoted') && claim.text.toLowerCase().includes(needle.toLowerCase()));
-    return rows.some((claim) => shownClaimIds(trial, turn).has(claim.id));
+    return rows.some((claim) => shownClaimIds(trial, turn).has(claim.id) || readMemoryOutputs(trial).some((output) => output.includes(claim.text.toLowerCase())));
   },
 });
 

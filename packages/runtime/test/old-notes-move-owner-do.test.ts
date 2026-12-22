@@ -49,11 +49,11 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 let n = 0;
-type World = Readonly<{
+type World = {
   storage: DurableObjectStorage; sql: SqlStorage; files: ReturnType<typeof memoryFiles>; page: ReturnType<typeof waldoNotesBook>;
   // A fresh owner object over the same storage, as after a deploy or an eviction.
   start(): Owner; says(owner: Owner, text: string): Promise<void>; notes(): readonly MemoryLine[];
-}>;
+};
 const inOwner = (work: (world: World) => Promise<void>) => {
   const name = `old-notes-${n += 1}`;
   return runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (instance, state) => {
@@ -84,7 +84,7 @@ const seededThenRewritten = async (world: World, later: Readonly<{ text: string;
   world.page.write({ ...later, revision: 1, at: PAGE_AT });
 };
 const texts = (lines: readonly MemoryLine[]) => lines.map(line => line.text);
-const HEADING = /^From the old notes page \(last written 2031-04-08T20:00\), copied here on 2031-04-09\b/;
+const HEADING = /^From the old notes page \(last written 2031-04-08T20:00( at the owner's request)?\), copied here on 2031-04-09\b/;
 
 describe('what the old notes page still holds reaches the notes file', () => {
   it('a rewrite made after the files began is copied under one dated heading, after what the file holds, and the page stays as it was', () => inOwner(async world => {
@@ -127,10 +127,12 @@ describe('what the old notes page still holds reaches the notes file', () => {
     expect(world.notes()).toContainEqual({ text: 'Sam says the venue moved.', by: 'waldo', outside: true });
   }));
 
-  it('a page the owner corrected arrives as the owner\'s lines', () => inOwner(async world => {
+  // The mark is the whole page's: Waldo wrote every line of it, at the owner's request.
+  it('a page last rewritten at the owner\'s request arrives as Waldo\'s lines, and the heading says the owner asked', () => inOwner(async world => {
     await seededThenRewritten(world, { text: 'No calls on Fridays.', by: 'owner', outside: false });
     await world.says(world.start(), 'hello');
-    expect(world.notes()).toContainEqual({ text: 'No calls on Fridays.', by: 'owner', outside: false });
+    expect(world.notes()).toContainEqual({ text: 'No calls on Fridays.', by: 'waldo', outside: false });
+    expect(texts(world.notes()).find(text => HEADING.test(text))).toContain('at the owner\'s request');
   }));
 
   it('an owner whose files never began gets the page as the notes file, without a heading', () => inOwner(async world => {
@@ -163,6 +165,32 @@ describe('a forgotten line stays gone', () => {
     world.sql.exec("INSERT INTO topic_purge_pending (fingerprint, topic, created_at, scope) VALUES ('f', 'Priya Marsh', '2031-04-09T06:59:00Z', 'everywhere')");
     await world.says(world.start(), 'hello');
     expect(stored(world.sql)).not.toContain('Priya');
+    expect(texts(world.notes())).toContain('The gym is booked.');
+  }));
+
+  // A forget from the app or the console can run before any turn or run has copied the page.
+  it('one forgotten before the first copy takes only itself: the rest of the page reaches the files, and a topic another forget is still clearing does not', () => inOwner(async world => {
+    for (const began of [true, false]) {
+      const text = 'Priya Marsh owes the lease reply.\nThe gym is booked.\nOmar Lind sends the invoice.';
+      world.sql.exec('DROP TABLE IF EXISTS waldo_notes; DROP TABLE IF EXISTS memory_files; DROP TABLE IF EXISTS waldo_notes_moved; DELETE FROM topic_purge_pending');
+      world.files = memoryFiles(world.sql); world.page = waldoNotesBook(world.sql);
+      if (began) await seededThenRewritten(world, { text, by: 'waldo', outside: false });
+      else world.page.write({ text, revision: 0, by: 'waldo', outside: false, at: PAGE_AT });
+      const owner = world.start();
+      world.sql.exec("INSERT INTO topic_purge_pending (fingerprint, topic, created_at, scope) VALUES ('g', 'Omar Lind', '2031-04-09T06:59:00Z', 'everywhere')");
+      await forget(owner, 'Priya Marsh');
+      expect(stored(world.sql)).not.toContain('Priya');
+      expect(texts(world.files.read('notes').lines)).toContain('The gym is booked.');
+      expect(JSON.stringify(world.files.revisions('notes'))).not.toContain('Omar');
+    }
+  }));
+
+  it('one that names words of the standing goal leaves the goal in the notes file', () => inOwner(async world => {
+    world.page.write({ text: `${KNOW_THE_OWNER}\n\nThe calendar invite from Priya is open.`, revision: 0, by: 'waldo', outside: false, at: PAGE_AT });
+    const owner = world.start();
+    await world.says(owner, 'hello');
+    await forget(owner, 'calendar');
+    expect(texts(world.notes()).join('\n')).toBe(KNOW_THE_OWNER);
   }));
 
   it('a copy that runs while the page still holds a line being forgotten leaves that line out', () => inOwner(async world => {
