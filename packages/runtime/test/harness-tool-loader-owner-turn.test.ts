@@ -1,4 +1,4 @@
-import { wholeSystem } from './helpers/openai-wire';
+import { wholePrompt } from './helpers/openai-wire';
 import { setHealthModelUse } from '../src/ingress/health-consent';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
@@ -116,13 +116,13 @@ describe('the cached prefix from one owner message to the next, on the real owne
     const turns = await ownerTurns(`prefix-${label.replaceAll(' ', '-').replaceAll(',', '')}`, flags, said);
     const [first, second] = [turns[0]![0], turns[1]![0]];
     expect(first && second, 'both messages reached the model with tools').toBeTruthy();
-    const [a, b] = [wholeSystem(await openAIBody(sent(first!))), wholeSystem(await openAIBody(sent(second!)))] as Record<string, unknown>[] as [Record<string, unknown>, Record<string, unknown>];
+    const [a, b] = [wholePrompt(await openAIBody(sent(first!))), wholePrompt(await openAIBody(sent(second!)))] as Record<string, unknown>[] as [Record<string, unknown>, Record<string, unknown>];
     expect(bytes(b.tools)).toBe(bytes(a.tools));
     expect(JSON.stringify(b.tools)).toBe(JSON.stringify(a.tools));
     expect(b.instructions).toBe(a.instructions);
     const input = b.input as { role: string; content: string }[];
-    // The first message carries the date it was written, and ends the part of the history the next request reads back.
-    expect(input[0]).toEqual({ role: 'user', content: [{ type: 'input_text', text: `[Mon 4 Nov 2030 09:00 +00:00] ${said[0]}`, prompt_cache_breakpoint: { mode: 'explicit' } }] });
+    // The first message carries the date it was written.
+    expect(input[0]).toEqual({ role: 'user', content: `[Mon 4 Nov 2030 09:00 +00:00] ${said[0]}` });
     const [x, y] = [await anthropicBody(sent(first!)), await anthropicBody(sent(second!))];
     expect(JSON.stringify(y.tools)).toBe(JSON.stringify(x.tools));
     expect(JSON.stringify(y.system)).toBe(JSON.stringify(x.system));

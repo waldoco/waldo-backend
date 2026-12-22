@@ -2,6 +2,7 @@
 // turns and Waldo's runs read, so a run sees what they said on iMessage as history. An owner whose only surface is iMessage
 // keeps that chat's own chain, which their runs read. Through the signed bridge, the owner DO and a scripted model; synthetic
 // owner text throughout.
+import { wholePrompt } from './helpers/openai-wire';
 import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
@@ -17,7 +18,8 @@ import { fixtureDirectory, type FixtureOwner } from './helpers/imessage-fixture-
 import { SimulatedHost } from './helpers/imessage-sim-host';
 
 const proof = vi.hoisted(() => ({ inputs: [] as string[] }));
-vi.mock('openai', () => ({ default: class { responses = { create: async (input: any) => {
+vi.mock('openai', () => ({ default: class { responses = { create: async (sent: any) => {
+  const input: any = wholePrompt(sent);
   const format = input.text?.format?.name;
   if (!format) proof.inputs.push(typeof input.input === 'string' ? input.input : JSON.stringify(input.input ?? ''));
   const text = format === 'claim_ops' ? '{"add":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : format ? (format === 'progress_note' ? JSON.stringify({ note: null }) : '{}') : 'Noted.';

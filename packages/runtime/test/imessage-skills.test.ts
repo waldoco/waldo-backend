@@ -1,6 +1,7 @@
 // An iMessage turn reads the owner's skill book as an app turn does: through the signed bridge, the owner object and a
 // scripted model, the model sees the index, loads a skill the owner never named, and the reply still goes out as a native
 // iMessage send in the bound chat.
+import { wholePrompt } from './helpers/openai-wire';
 import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
@@ -14,7 +15,8 @@ import { SimulatedHost } from './helpers/imessage-sim-host';
 const SKILL = CURATED_SKILLS.find(skill => skill.name === 'day-brief')!;
 const REPLY = 'Three meetings today; the board prep at 11 matters most.';
 const proof = vi.hoisted(() => ({ calls: [] as Array<{ instructions: string; tools: string[] }>, step: 0, load: { name: '', version: 0 } }));
-vi.mock('openai', () => ({ default: class { responses = { create: async (input: any) => {
+vi.mock('openai', () => ({ default: class { responses = { create: async (sent: any) => {
+  const input: any = wholePrompt(sent);
   const format = input.text?.format?.name;
   const usage = { input_tokens: 1, output_tokens: 1 };
   if (format === 'claim_ops') return { id: 'scripted', output: [], output_text: '{"add":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}', usage };
