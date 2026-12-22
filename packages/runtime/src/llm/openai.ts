@@ -88,7 +88,7 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
           max_output_tokens: input.request.max_tokens,
           store: false,
           reasoning: { effort, summary: 'auto' },
-          ...(input.request.cache_key ? { prompt_cache_key: input.request.cache_key } : {}),
+          ...(input.request.cache_key ? { prompt_cache_key: owner ? OWNERS_CACHE_KEY : input.request.cache_key } : {}),
           ...(input.request.tools || input.request.web_search ? { tools: [
             ...functionTools(input.request),
             ...(input.request.web_search ? [hostedWebSearch(input.request.web_search)] : []),
@@ -315,13 +315,16 @@ function ownerPart(system: string | undefined): OwnerPart | null {
   return null;
 }
 
-// From GPT-5.6 a request is cached only up to a breakpoint, and by itself OpenAI places one, at the end of the newest message.
+// The routed models cache a request only up to a breakpoint, and by itself OpenAI places one, at the end of the newest message.
 // A run's newest message is its own, so without more marks the next run reads nothing back and pays to write the head and the
 // whole history again. Three marks fix that, within the four writes a request may make: the end of what every owner shares,
 // the end of the owner's own text, and the last user message before the newest one, where the next request's history still
 // agrees with this one's. `instructions` takes no mark, so the shared head ends on the fixed lead that opens the owner's part.
-// GPT-6.2 and later move `instructions` after the input and never cache them; moving to one means sending the shared head as
-// the first developer block instead. https://developers.openai.com/api/docs/guides/prompt-caching (read 22 December 2026).
+// The generation after the routed models moves `instructions` after the input and never caches them; a pin change to one must
+// send the shared head as the first developer block instead. https://developers.openai.com/api/docs/guides/prompt-caching (read 22 December 2026).
+// OpenAI also keeps caches apart by key, so requests that open with the shared head go under one key. An owner's own text and
+// history match only a request that repeats them byte for byte.
+const OWNERS_CACHE_KEY = 'waldo:owners';
 const marked = (text: string): OpenAI.Responses.ResponseInputContent => ({ type: 'input_text', text, prompt_cache_breakpoint: { mode: 'explicit' } }) as unknown as OpenAI.Responses.ResponseInputContent;
 function withCacheBreakpoints(owner: OwnerPart, request: LLMGatewayRequest['request']): OpenAI.Responses.ResponseInputItem[] {
   const input = responsesInput(request), items: OpenAI.Responses.ResponseInputItem[] = typeof input === 'string' ? [{ role: 'user', content: input }] : [...input ?? []];

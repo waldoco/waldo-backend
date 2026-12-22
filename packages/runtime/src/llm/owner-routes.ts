@@ -90,10 +90,6 @@ const ownerStep = (model: ModelName, chat: boolean): GatewayStep & { max_tokens:
   ? { provider: ANTHROPIC_PROVIDER, model, cache: 'anthropic_native', max_tokens: 16_000 }
   : { provider: PROVIDER_OF[model], model, cache: 'none', max_tokens: 4096 };
 
-// One cache key for every owner: OpenAI keeps the cache apart by key, and every owner's request begins with the same tools and
-// instructions. An owner's own text and history match only a request that repeats them byte for byte.
-export const OWNER_CACHE_KEY = 'waldo:owners';
-
 // The floor of the owner's own turns, read when no provider could answer.
 export const MODEL_UNREACHABLE_REPLY = "I can't reach my model right now. I've kept your message and will answer as soon as I can.";
 

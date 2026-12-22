@@ -1,4 +1,4 @@
-// What OpenAI can read back between two requests of the owner path. From GPT-5.6 a prefix is cached only where a breakpoint
+// What OpenAI can read back between two requests of the owner path. The routed models cache a prefix only where a breakpoint
 // ends it: the explicit marks a request carries and the one OpenAI places at the end of the newest message. Rules from
 // https://developers.openai.com/api/docs/guides/prompt-caching (22 December 2026); sizes are characters.
 import { describe, expect, it } from 'vitest';
@@ -18,7 +18,7 @@ const wire = async (request: Partial<LLMRequest>): Promise<Body> => {
   const client = { responses: { create: async (body: Body) => { sent = body; return { status: 'completed', output: [], output_text: 'ok', usage: { input_tokens: 1, output_tokens: 1 } }; } } } as unknown as OpenAIResponsesClient;
   const step = { provider: OPENAI_PROVIDER, model: OPENAI_GPT_6_1_TERRA_MODEL, cache: 'none' as const };
   await new OpenAIResponsesAdapter({ apiKey: 'synthetic-key-0123456789', client }).complete({
-    request: { model: OPENAI_GPT_6_1_TERRA_MODEL, messages: [say('user', 'hi')], max_tokens: 32, temperature: 0, cache_key: 'waldo:owners', ...request },
+    request: { model: OPENAI_GPT_6_1_TERRA_MODEL, messages: [say('user', 'hi')], max_tokens: 32, temperature: 0, cache_key: 'waldo:prn_fixture', ...request },
     route: { trigger: 'user_message', primary: step, fallback: [], floor: 'template' }, step, context: 'full_context', fallback_step: 'configured_model', headers: { 'cf-aig-collect-log-payload': 'false' } });
   return sent!;
 };
@@ -54,7 +54,7 @@ describe('what OpenAI reads back from its cache', () => {
 
   it('another owner reads back the shared head and nothing of the first owner\'s', async () => {
     const asha = await wire({ system: system('Asha'), messages: [...history, say('user', 'This run: 09:00 mail.')] });
-    const ben = await wire({ system: system('Ben'), messages: [say('user', 'Hello.')] });
+    const ben = await wire({ system: system('Ben'), messages: [say('user', 'Hello.')], cache_key: 'waldo:prn_other' });
     expect(ben.prompt_cache_key).toBe(asha.prompt_cache_key);
     const head = prefixes(ben).marks[0]!;
     expect(readBack(asha, ben)).toBe(head.length);
@@ -72,6 +72,6 @@ describe('what OpenAI reads back from its cache', () => {
   });
 
   it('a helper call with no owner part is sent as before', async () => {
-    expect(await wire({ system: 'Pick one.', messages: [say('user', 'a or b')] })).toMatchObject({ instructions: 'Pick one.', input: 'a or b' });
+    expect(await wire({ system: 'Pick one.', messages: [say('user', 'a or b')] })).toMatchObject({ instructions: 'Pick one.', input: 'a or b', prompt_cache_key: 'waldo:prn_fixture' });
   });
 });

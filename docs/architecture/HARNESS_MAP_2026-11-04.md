@@ -29,7 +29,7 @@ The other provider is every route's fallback when its key is deployed. A `templa
 
 **Prompt caching** differs by provider [verified, `owner-routes.ts:68-72`, `anthropic.ts:216-240`, `openai.ts:89`]:
 - **Anthropic:** only owner chat-model calls carry `cache_control`. There is one breakpoint on the system head and rolling breakpoints on the last 3 messages, with the default 5-minute TTL. Every aux call on Claude sends no cache marks.
-- **OpenAI:** routing is automatic. `prompt_cache_key` separates caches, so every owner uses one key and shares the head. OpenAI saves a prefix only at a breakpoint, so the adapter marks the end of the shared head, of the owner's own text and of the history (22 December 2026).
+- **OpenAI:** routing is automatic. `prompt_cache_key` separates caches, so the adapter sends requests that open with the shared head under one key. OpenAI saves a prefix only at a breakpoint, so the adapter marks the end of the shared head, of the owner's own text and of the history (22 December 2026).
 
 ## 0. The path of one app chat message [verified]
 

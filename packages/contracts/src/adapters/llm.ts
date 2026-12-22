@@ -119,7 +119,7 @@ export const llmRequestSchema = z.strictObject({
   // truthfully. Per-model derivation lands with the roster window table when the roster grows.
   max_tokens: z.int().min(1).max(128_000),
   temperature: z.number().min(0).max(2),
-  // Prompt-cache group (OpenAI prompt_cache_key): requests share cached prefixes only under one key. Stable, never content,
+  // Prompt-cache affinity hint (OpenAI prompt_cache_key): stable per owner, never content,
   // never a credential. Providers without keyed caching ignore it.
   cache_key: z.string().min(1).max(128).optional(),
   // A run Waldo starts, on providers that cache by marked prefix (Anthropic): its head and the owner's history are what the

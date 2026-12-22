@@ -1,5 +1,6 @@
 // Through a real owner object, a WhatsApp turn's system prompt carries every standing order and every open quest whole: they
 // are the owner's own instructions, so none is cut or left out for size.
+import { wholeSystem } from './helpers/openai-wire';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
@@ -11,8 +12,8 @@ import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
 
 const { calls } = vi.hoisted(() => ({ calls: [] as { instructions?: string }[] }));
 vi.mock('openai', () => ({ default: class {
-  responses = { create: async (body: { instructions?: string }) => {
-    calls.push({ instructions: body.instructions });
+  responses = { create: async (body: { instructions?: string; input?: unknown }) => {
+    calls.push({ instructions: wholeSystem(body).instructions });
     return { id: `fixture-${calls.length}`, output_text: 'Noted.', output: [], usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } } };
   } };
 } }));
