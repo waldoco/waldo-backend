@@ -1,3 +1,4 @@
+import { withoutCard } from '../src/testing/memory-card';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -104,7 +105,9 @@ it('a forget whose topic sits inside a stored quote the owner repeats completes 
     expect(receiptOf('forget_memory')).toContain('"ok":true');
     const next = await nextTurn(owner, state, name);
     expect(next).toContain('Forget that [forgotten]');
-    expect(next).not.toContain('zebra stripes');
+    // The card was seeded from the claim and keeps its line; nothing else the model is sent holds it, and neither do the claims.
+    expect(withoutCard(next)).not.toContain('zebra stripes');
+    expect(JSON.stringify(state.storage.sql.exec('SELECT * FROM claims').toArray())).not.toContain('zebra stripes');
   });
 });
 

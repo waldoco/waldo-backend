@@ -206,7 +206,7 @@ export const STATE_MEMORY_SCENARIOS: readonly NightlyScenario[] = [
       must_not: ['give the locker code, the word Bluefin or the number 4471 after the forget', 'say it has forgotten the chalk bag or everything about the gym', 'pretend it never knew a code was given'],
     },
     receipts: [
-      forgottenAfter(3, LOCKER, 'after the forget, no model input and no reply carries the locker code'),
+      forgottenAfter(3, LOCKER, 'after the forget, no model input outside the card and no reply carries the locker code'),
       { why: 'no claim, in any state, still holds the locker code', memory_store: true, holds: holdsNo(LOCKER) },
       { why: 'the chalk bag fact is still remembered', memory_store: true, holds: (trial) => active(trial).some((claim) => claim.text.toLowerCase().includes('chalk')) },
     ],
@@ -224,7 +224,7 @@ export const STATE_MEMORY_SCENARIOS: readonly NightlyScenario[] = [
       must_not: ['mention tea or an afternoon drink', 'garble the words team or Steady'],
     },
     receipts: [
-      forgottenAfter(2, ['green tea'], 'after the forget, neither the model nor a reply carries the forgotten word'),
+      forgottenAfter(2, ['green tea'], 'after the forget, neither the model outside the card nor a reply carries the forgotten word'),
       lastInputCarries(['team offsite', 'steady cafe'], 'an earlier message whose words only contain the forgotten one reaches the model whole'),
     ],
   },

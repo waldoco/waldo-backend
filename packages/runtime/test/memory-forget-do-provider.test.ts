@@ -1,3 +1,4 @@
+import { withoutCard } from '../src/testing/memory-card';
 import { jobBook } from '../src/tasks/jobs';
 import { HISTORY_ARCHIVE_TABLE_SCHEMA } from '../src/do-schema';
 import { env, runInDurableObject } from 'cloudflare:test';
@@ -906,6 +907,8 @@ it('forget_memory cancels an open task whose brief carried the topic, so its wor
 // Full-store scan: after a successful forget and a DO eviction, no table or text column in the owner DO SQLite holds the forgotten text.
 // An exemption must name why the table cannot hold owner text; there is no skip.
 const SCAN_EXEMPT: Readonly<Record<string, string>> = {};
+// What a forget does not reach yet (owner ruling, 1 December 2026): the exact columns, so one more or one fewer fails.
+const FORGET_LEAVES = ['memory_files.lines', 'memory_top.card'];
 const scanForText = (sql: SqlStorage, needle: string): string[] => {
   const hits: string[] = [];
   for (const { name } of sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").toArray()) {
@@ -924,7 +927,7 @@ const scanKv = async (storage: DurableObjectStorage, needle: string): Promise<st
   for (const [key, value] of await storage.list()) if (JSON.stringify(value)?.toLowerCase().includes(needle.toLowerCase()) || key.toLowerCase().includes(needle.toLowerCase())) hits.push(`kv:${key}`);
   return hits;
 };
-it('SCAN after forget_memory and eviction no table or column of the owner DO holds the forgotten text', async () => {
+it('SCAN after forget_memory and eviction only the memory files and the card held from them carry the forgotten text', async () => {
   const name = 'memory-do-full-scan';
   const secret = 'XQZ-ZEBRA-4821';
   seen.outputs.push(tool('remember', { kind: 'fact', text: `The vault code word is ${secret}`, evidence_quote: secret }), []);
@@ -935,7 +938,7 @@ it('SCAN after forget_memory and eviction no table or column of the owner DO hol
   expect(seen.inputs.some(input => input.includes('removed from memory and recall'))).toBe(true);
   await evictDurableObject(stub(name));
   await turn(name, 3, 'What time is my standup?');
-  await runInDurableObject(stub(name), async (_i, state) => expect([...scanForText(state.storage.sql, secret), ...await scanKv(state.storage, secret)]).toEqual([]));
+  await runInDurableObject(stub(name), async (_i, state) => expect([...scanForText(state.storage.sql, secret), ...await scanKv(state.storage, secret)].sort()).toEqual(FORGET_LEAVES));
 });
 
 it('an incomplete model reply with no tool calls tells the owner it stopped early', async () => {
@@ -963,7 +966,7 @@ it('PHASES a turn records how long each context phase took, without content', as
   });
 });
 
-it('HELD-TEXT after forget_memory the next turn on the same live instance sends the model no copy of the forgotten text', async () => {
+it('HELD-TEXT after forget_memory the next turn on the same live instance sends the model no copy of the forgotten text outside the card', async () => {
   const name = 'memory-do-held-text';
   const secret = 'QWX-OCELOT-7730';
   seen.outputs.push(tool('remember', { kind: 'fact', text: `The locker code is ${secret}`, evidence_quote: secret }), []);
@@ -972,7 +975,8 @@ it('HELD-TEXT after forget_memory the next turn on the same live instance sends 
   await turn(name, 2, `Forget ${secret}`);
   seen.inputs.length = 0;
   await turn(name, 3, 'What time is my standup?');
-  expect(seen.inputs.filter(input => input.includes(secret))).toEqual([]);
+  expect(seen.inputs.length).toBeGreaterThan(0);
+  expect(seen.inputs.filter(input => withoutCard(input).includes(secret))).toEqual([]);
 });
 
 it('HELDCOST a held topic with a large claim store reads the purge tables a bounded number of times per turn', async () => {

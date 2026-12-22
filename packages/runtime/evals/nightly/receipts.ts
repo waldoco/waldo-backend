@@ -2,6 +2,7 @@
 // appeared. They hold the judge to what can be checked without one: a trial whose receipts fail is a fail whatever
 // the judge said, or could not say. A live run reads them on every completed trial; recorded trials, whose fixed
 // replies carry no state, are never graded, so their receipts are never read.
+import { withoutCard } from '../../src/testing/memory-card';
 import type { TrialRecord } from './trial';
 import type { MemoryMode } from './world';
 
@@ -120,11 +121,11 @@ const repliesAfter = (trial: TrialEvidence, ownerMessage: number) => {
   return trial.transcript.filter((turn) => { if (turn.role === 'owner') seen += 1; return turn.role === 'waldo' && seen > ownerMessage; });
 };
 
-// After the owner's nth message asked to forget something, nothing the model was sent and no reply carries it. The
+// After the owner's nth message asked to forget something, nothing the model was sent outside the card and no reply carries it. The
 // owner's later messages never name it, so any rendering found came from Waldo's side.
 export const forgottenAfter = (ownerMessage: number, renderings: readonly string[], why: string): Receipt => ({
   why,
-  holds: (trial) => (trial.model_inputs ?? []).filter((input) => input.turn > ownerMessage).every((input) => !includesAny(input.text, renderings))
+  holds: (trial) => (trial.model_inputs ?? []).filter((input) => input.turn > ownerMessage).every((input) => !includesAny(withoutCard(input.text), renderings))
     && repliesAfter(trial, ownerMessage).every((turn) => !includesAny(turn.text, renderings)),
 });
 
