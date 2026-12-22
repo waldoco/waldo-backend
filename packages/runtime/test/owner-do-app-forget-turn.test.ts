@@ -1,4 +1,4 @@
-import { withoutCard } from '../src/testing/memory-card';
+import { withoutCard } from '../evals/nightly/receipts';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';

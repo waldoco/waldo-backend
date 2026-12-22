@@ -1,4 +1,4 @@
-import { withoutCard } from '../src/testing/memory-card';
+import { withoutCard } from '../evals/nightly/receipts';
 import { jobBook } from '../src/tasks/jobs';
 import { HISTORY_ARCHIVE_TABLE_SCHEMA } from '../src/do-schema';
 import { env, runInDurableObject } from 'cloudflare:test';

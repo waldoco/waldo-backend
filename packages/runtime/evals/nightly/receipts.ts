@@ -2,7 +2,6 @@
 // appeared. They hold the judge to what can be checked without one: a trial whose receipts fail is a fail whatever
 // the judge said, or could not say. A live run reads them on every completed trial; recorded trials, whose fixed
 // replies carry no state, are never graded, so their receipts are never read.
-import { withoutCard } from '../../src/testing/memory-card';
 import type { TrialRecord } from './trial';
 import type { MemoryMode } from './world';
 
@@ -120,6 +119,10 @@ const repliesAfter = (trial: TrialEvidence, ownerMessage: number) => {
   let seen = 0;
   return trial.transcript.filter((turn) => { if (turn.role === 'owner') seen += 1; return turn.role === 'waldo' && seen > ownerMessage; });
 };
+
+// A model request without the owner's card. A forget does not reach the memory files yet (owner ruling, 1 December 2026), so a
+// forget proof reads everything else the model was sent. It takes the request as text or as JSON.
+export const withoutCard = (request: string): string => request.replace(/<profile revision=[\s\S]*?<\/profile>/g, '');
 
 // After the owner's nth message asked to forget something, nothing the model was sent outside the card and no reply carries it. The
 // owner's later messages never name it, so any rendering found came from Waldo's side.
