@@ -37,7 +37,7 @@ describe('reaction and feedback ingress', () => {
       told.recordOwner(appRatingEntry({ messageId: 'app-msg-1', rating: 'up', at: T0 + 3 }));
       told.recordOwner(undoEntry({ id: 'u1', at: T0 + 4, surface: 'app', toldId: 'act' }));
       told.recordOwner(editEntry({ id: 'e1', at: T0 + 5, surface: 'app', toldId: 'ap', edited: 'Shorter please' }));
-      const fb = feedbackOn(told.since(T0), T0 + 10);
+      const fb = feedbackOn(told.since(T0), T0 + 10, []);
       expect(fb.map(f => [f.toldId, f.reactions, f.edits, f.undone])).toEqual([
         ['wa', ['🔥'], [], false], ['im', ['👎'], [], false], ['ap', ['👍'], ['Shorter please'], false], ['act', [], [], true]]);
     });

@@ -120,6 +120,8 @@ export const costRollup = ({ kv, call, doName, newId, onError }: Readonly<{
   kv: Kv; call: SignedCall | null; doName: string | null; newId: () => string; onError?: (error: unknown) => void;
 }>) => {
   const linked = call !== null && !!doName;
+  // What each run has spent so far, its side calls included, until the run settles and takes it.
+  const byTrace = new Map<string, number>();
   const read = (): Pending => kv.get<Pending>(COST_ROLLUP_KEY) ?? { open: [] };
   const write = (pending: Pending) => {
     if (pending.open.length === 0 && !pending.sending) kv.delete(COST_ROLLUP_KEY);
@@ -168,6 +170,10 @@ export const costRollup = ({ kv, call, doName, newId, onError }: Readonly<{
       if (!delta) return false;
       try {
         addToMonth(delta.usd, at);
+        const spent = byTrace.get(entry.trace) ?? 0;
+        byTrace.delete(entry.trace);
+        byTrace.set(entry.trace, spent + delta.usd);
+        if (byTrace.size > 64) byTrace.delete(byTrace.keys().next().value!);
         if (!linked) return false;
         const pending = read();
         write({ ...pending, open: merge(pending.open, delta) });
@@ -176,6 +182,12 @@ export const costRollup = ({ kv, call, doName, newId, onError }: Readonly<{
         onError?.(error);
         return false;
       }
+    },
+    // USD this trace has spent since it was last taken.
+    takeTrace(trace: string): number {
+      const usd = byTrace.get(trace) ?? 0;
+      byTrace.delete(trace);
+      return usd;
     },
     // USD recorded this UTC month. A month with nothing recorded reads 0.
     monthSpendUsd(at: number): number {

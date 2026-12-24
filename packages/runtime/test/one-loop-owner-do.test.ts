@@ -14,6 +14,7 @@ import { ensureSchema } from '../src/tracer/schema';
 import { withChatSafety } from '../src/conversation/safety-flag';
 import { homeCardBook } from '../src/channels/home-card';
 import { memoryFiles } from '../src/memory/memory-files';
+import { toldToday } from '../src/output/told-today';
 import { LLM_TOOL_TURNS_MAX, OPENAI_PROVIDER, OWNER_MODELS } from '@waldo/contracts';
 import { presenceAuthority } from './helpers/directory-presence';
 import { nothingToSend, sends } from './helpers/run-end';
@@ -143,6 +144,14 @@ describe('the one loop through the owner object', () => {
     const menu = (JSON.parse(written) as { request: { tools?: Array<{ name: string; defer_loading?: boolean }> } }).request.tools ?? [];
     expect(menu.find(tool => tool.name === 'write_home_card')).toMatchObject({ name: 'write_home_card' });
     expect(menu.find(tool => tool.name === 'write_home_card')?.defer_loading).not.toBe(true);
+  });
+  it('the run is shown what came after its earlier messages, on its own message and not in the cached system text', async () => {
+    await drive('one-loop-reply-pattern', false, false, false, state => {
+      toldToday(state.storage.sql).recordWaldo({ id: 'outbox:loop:beat:1', at: NOW - 30 * 60 * 60_000, surface: 'app', kind: 'said', text: 'Unanswered words' });
+    });
+    const { request } = JSON.parse(model.requests.find(text => text.includes('This run: Check whether the deck went out.'))!) as { request: { system?: unknown; messages: unknown[] } };
+    expect(JSON.stringify(request.messages.at(-1))).toContain(`No answer to the last 1, since 2031-03-10 23:00.`);
+    expect(JSON.stringify(request.system ?? '')).not.toContain('No answer to the last');
   });
   it('the run is told where past conversations, every earlier fact, a person and a phone day are read', async () => {
     await drive('one-loop-inventory-history');

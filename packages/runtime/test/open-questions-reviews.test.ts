@@ -33,7 +33,7 @@ const setup = (state: DurableObjectState) => {
   let n = 0;
   const book = jobBook(sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
   const upkeep = nightUpkeep({ book: () => book, kv, transaction: work => state.storage.transactionSync(work), memory, episodes, inbox: {} as never, now: () => NOW, zone: () => 'UTC',
-    health: () => true, setup: () => undefined, told: () => [], wake: async () => {}, log: () => {}, flags: { validity: false, sources: false, people: false },
+    health: () => true, setup: () => undefined, told: () => [], acts: () => [], wake: async () => {}, log: () => {}, flags: { validity: false, sources: false, people: false },
     openQuestions: (questions, outside) => { addOpenQuestions(files, questions, outside, 2_000, 'a review proposed it', NOW); } } satisfies NightUpkeepDeps);
   const lines = () => files.read(OPEN_QUESTIONS_FILE).lines.map(line => ({ text: line.text, outside: line.outside }));
   return { book, kv, episodes, upkeep, lines, memory };
@@ -60,7 +60,7 @@ describe('open questions from the reviews', () => {
       const { book, upkeep, lines, memory } = setup(state);
       const applier = weeklyReviewApplier({ claims: memory, skills: ownerSkills(state.storage.sql, () => NOW), now: () => NOW, transaction: work => state.storage.transactionSync(work),
         rejected: () => {}, ...(upkeep.openQuestions ? { openQuestions: upkeep.openQuestions } : {}) });
-      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: [] });
+      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: [], acts: [] });
       if (made.code !== 'enqueued') throw new Error(made.code);
       await applier.apply(book.get(made.job.id)!, result([ask('Is Sunday your rest day?', 'no workouts on three Sundays')]), io);
       expect(lines()).toEqual([{ text: 'Is Sunday your rest day? (why: no workouts on three Sundays)', outside: true }]);
