@@ -13,7 +13,7 @@ const parseCursor = (cursor: string): readonly [number, number] | null => {
 export const activityPage = (rows: readonly ToldRow[], now: number, cursor?: string): AppActivityPageV1 => {
   const after = cursor === undefined ? null : parseCursor(cursor);
   if (cursor !== undefined && !after) throw new Error('activity cursor is malformed');
-  const feedback = new Map(feedbackOn(rows, now).map(entry => [entry.toldId, entry]));
+  const feedback = new Map(feedbackOn(rows, now, []).map(entry => [entry.toldId, entry]));
   const waldo = rows.filter(entry => entry.actor === 'waldo' && (!after || entry.at < after[0] || (entry.at === after[0] && entry.seq < after[1])))
     .sort((a, b) => b.at - a.at || b.seq - a.seq);
   const page = waldo.slice(0, APP_ACTIVITY_PAGE_MAX_V1);

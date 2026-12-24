@@ -163,7 +163,7 @@ import { FIRE_TARGETS, parseHarnessCommand, traceBook, type HarnessCommand, type
 import { langfuseOtlpConfig, otlpTurnExporter } from '../observability/otlp-turns';
 import { turnAbortedEntry, type AbortedTurn } from '../observability/turn-aborted';
 import { ownerTraceId, ownerTraceSalt, rowTraces, syncRatingScore, type RatingScoreChange } from '../observability/langfuse-scores';
-import { costRollup, costRollupEnabled, modelServedLine, runCostLine } from '../observability/cost-rollup';
+import { costRollup, costRollupEnabled, modelServedLine, runCostLine } from '../observability/cost-rollup'; import { outcomeRollup } from '../observability/outcome-rollup';
 import { spendSmall, spendUnlimited, type SpendSmall } from '../llm/cost-ledger'; import { BURST_MS, cacheHourFor, UPKEEP_KINDS } from '../llm/cache-lifetime';
 import { barrierMemory, type ForgetBarrierMode } from '../context-composer/forget-barrier';
 import { errorClass, gateTraceEntry, resolveCaptureText } from '../observability/trace-privacy';
@@ -4595,6 +4595,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         traces.record(failed, deps.now());
       },
     });
+    const outcomes = outcomeRollup({ kv: identity, call: costRollupEnabled(this.env) ? signedRpc(this.env) : null, doName: identity.get<string>('do_name') ?? null, messages: (since, now) => this.output().messageOutcomes(since, now), onError: error => log({ trace: `outcome:${channel}`, hop: 'outcome_days', ms: 0, ok: false, error: String(error), code: 'sync_failed' }) });
     const turnReceiptUrls = new Map<string, Set<string>>();
     const composerPhases = new Map<string, Record<string, number>>();
     const log = (entry: TurnLogEntry) => {
@@ -6002,7 +6003,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // Onboarding's follow-ups: one machine job per new set of setup answers; its worker proposes, the brain keeps them once.
     const followUps = setupFollowUps({ sql: storage.sql, book: () => this.jobs(), claims: memory, loops, goal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), healthMemory: () => healthMemoryOn(identity), now: Date.now,
       newId: () => crypto.randomUUID(), transaction: work => storage.transactionSync(work), wake: due => armTaskJobsWake(storage, due), log: entry => log({ trace: 'onboarding:follow_ups', hop: 'setup_follow_ups', ms: 0, ok: true, code: entry.code, ...(entry.detail ? { detail: entry.detail } : {}) }) });
-    const upkeep = nightUpkeep({ openQuestions: (questions, outside) => { files$.openQuestions(questions, outside); }, setupBrief: row => followUps.brief(row), book: () => this.jobs(), kv: storage.kv, transaction: work => storage.transactionSync(work), memory, episodes, inbox: inboxStore(storage.sql, Date.now), now: Date.now, zone: () => clock.timezone, health: () => healthMemoryOn(identity), setup: joinSetup, told: since => toldToday(storage.sql).since(since), wake: due => armTaskJobsWake(storage, due), log, flags: { validity: this.env.MEMORY_VALIDITY === '1', sources: this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1', people: this.env.PEOPLE_MAP === '1' } });
+    const upkeep = nightUpkeep({ openQuestions: (questions, outside) => { files$.openQuestions(questions, outside); }, setupBrief: row => followUps.brief(row), book: () => this.jobs(), kv: storage.kv, transaction: work => storage.transactionSync(work), memory, episodes, inbox: inboxStore(storage.sql, Date.now), now: Date.now, zone: () => clock.timezone, health: () => healthMemoryOn(identity), setup: joinSetup, told: since => toldToday(storage.sql).since(since), acts: since => this.output().acts(since), wake: due => armTaskJobsWake(storage, due), log, flags: { validity: this.env.MEMORY_VALIDITY === '1', sources: this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1', people: this.env.PEOPLE_MAP === '1' } });
     const nightlyPass = recordedRun(runs, 'nightly', NIGHTLY_RUN, async (entry: ScheduleEntry) => {
       const trace = `${entry.id}:${entry.occurrence_at}`;
       const started = Date.now();
@@ -6132,7 +6133,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       now: Date.now, zone: () => clock.timezone, locale: () => clock.locale(), baseline: () => pinnedBaseline(plans.pins()), localNow: at => localIso(at, clock.timezone), ...(medicineLabels ? { medicineLabels } : {}), openLoops: () => loops.list(), checkUps: { book: checkUps },
       lifeReview: upkeep.review, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), checkUpsLine(checkUps, clock.timezone, Date.now()), runningTasksLine(this.jobs(), Date.now()),
-        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0), this.zoneSettled() ? '' : ZONE_UNCONFIRMED, homeCardFact(homeCardBook(storage.sql).read(), at => localIso(at, clock.timezone), Date.now())].filter(Boolean),
+        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0), this.zoneSettled() ? '' : ZONE_UNCONFIRMED, homeCardFact(homeCardBook(storage.sql).read(), at => localIso(at, clock.timezone), Date.now()), this.output().replyPattern(clock.timezone)].filter(Boolean),
       inventory: runInventory,
       consent: () => loops.proactivity().followups !== false,
       quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
@@ -6155,7 +6156,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       },
       record: row => {
         log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}${row.ingress_traces?.length ? ` ingress=${row.ingress_traces.join(',')}` : ''}` });
-        this.output().loopOutcome(row); console.log(JSON.stringify(runCostLine(row, wakeEnds.get(row.trace) ?? null, identity.get<string>('do_name') ?? null))); wakeEnds.delete(row.trace);
+        this.output().loopOutcome(row); console.log(JSON.stringify(runCostLine(row, wakeEnds.get(row.trace) ?? null, identity.get<string>('do_name') ?? null))); this.ctx.waitUntil(outcomes.settled(row, wakeEnds.get(row.trace)?.tools ?? [], costs.takeTrace(row.trace), Date.now())); wakeEnds.delete(row.trace);
         if (row.outcome === 'speak') announcedSpoke(row.fact_ids ?? []);
         if (row.outcome !== 'failed' && row.outcome !== 'fenced' && !row.outcome.startsWith('held_')) this.firstReportAfter(row.at);
       },

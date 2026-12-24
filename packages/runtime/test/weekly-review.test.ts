@@ -30,7 +30,7 @@ const setup = (state: DurableObjectState) => {
   const book = jobBook(state.storage.sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
   const rejected: WeeklyReviewRejection[][] = [];
   const applier = weeklyReviewApplier({ claims, skills, now: () => NOW, transaction: work => state.storage.transactionSync(work), rejected: (_row, list) => { rejected.push([...list]); } });
-  const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: [] });
+  const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: [], acts: [] });
   if (made.code !== 'enqueued') throw new Error(made.code);
   const row = book.get(made.job.id)!;
   let settled = 0;
@@ -134,7 +134,7 @@ describe('the weekly review job and its timer', () => {
       let n = 0;
       const book = jobBook(state.storage.sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
       const inventory = [{ what: 'screen time, where the owner shares it', count: null, read_with: 'get_screen_time' }, { what: 'reminders and routines', count: 3, read_with: 'list_reminders' }];
-      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: [], inventory });
+      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: [], acts: [], inventory });
       if (made.code !== 'enqueued') throw new Error(made.code);
       const row = book.get(made.job.id) as JobRow;
       const brief = taskBrief(row);
@@ -158,7 +158,7 @@ describe('the weekly review job and its timer', () => {
       told.recordWaldo({ id: 'd1', at: NOW - DAY, surface: null, kind: 'declined', text: 'move the gym block', reason: 'the owner placed it' });
       let n = 0;
       const book = jobBook(state.storage.sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
-      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: told.since(NOW - 10 * DAY) });
+      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: told.since(NOW - 10 * DAY), acts: [] });
       if (made.code !== 'enqueued') throw new Error(made.code);
       const row = book.get(made.job.id) as JobRow;
       const brief = taskBrief(row);
@@ -167,7 +167,7 @@ describe('the weekly review job and its timer', () => {
       expect(brief.context).toContain('Waldo chose not to: move the gym block because the owner placed it');
       expect(brief.context).not.toContain('Older than the week');
       expect(jobTools(row)).toEqual(WEEKLY_REVIEW_READER);
-      expect(startWeeklyReview({ book, now: NOW + DAY, surface: 'app', held: [], told: [] }).code).toBe('held_open_job');
+      expect(startWeeklyReview({ book, now: NOW + DAY, surface: 'app', held: [], told: [], acts: [] }).code).toBe('held_open_job');
     });
   });
 
@@ -178,7 +178,7 @@ describe('the weekly review job and its timer', () => {
       for (let i = 0; i < 200; i += 1) told.recordWaldo({ id: `m${i}`, at: NOW - 6 * DAY + i * 60_000, surface: 'app', kind: 'said', text: i === 0 ? long : `Note ${i}` });
       let n = 0;
       const book = jobBook(state.storage.sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
-      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: told.since(NOW - 7 * DAY) });
+      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: told.since(NOW - 7 * DAY), acts: [] });
       if (made.code !== 'enqueued') throw new Error(made.code);
       const brief = taskBrief(book.get(made.job.id) as JobRow);
       expect(brief.machine?.refs).toHaveLength(200);

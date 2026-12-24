@@ -76,7 +76,7 @@ describe('told-today record', () => {
       told.recordWaldo({ id: 'act', at: T0 + 2, surface: null, kind: 'did', text: 'Moved focus block' });
       told.recordOwner({ id: 'o1', at: T0 + IGNORED_AFTER_MS + 10, surface: 'imessage', kind: 'reaction', text: '❤️', refersTo: { toldId: 'm1' } });
       told.recordOwner({ id: 'o2', at: T0 + IGNORED_AFTER_MS + 20, surface: 'app', kind: 'undo', text: 'undo', refersTo: { toldId: 'act' } });
-      const fb = feedbackOn(told.since(T0), T0 + 2 * IGNORED_AFTER_MS);
+      const fb = feedbackOn(told.since(T0), T0 + 2 * IGNORED_AFTER_MS, []);
       expect(fb.map(f => [f.toldId, f.reactions, f.undone, f.ignored])).toEqual([['m1', ['❤️'], false, true], ['m2', [], false, true], ['act', [], true, false]]);
     });
   });
