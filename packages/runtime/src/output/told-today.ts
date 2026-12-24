@@ -154,13 +154,17 @@ export const toldTodaySection = (rows: readonly ToldRow[], timezone: string): st
 
 export type MessageFeedback = Readonly<{ toldId: string; at: number; surface: ToldSurface | null; text: string;
   reactions: readonly string[]; edits: readonly string[]; undone: boolean; replied: boolean; ignored: boolean }>;
+// What the owner did that this record does not hold, from the inbox (message-outcomes.ts): wrote in a chat, decided a card, opened
+// the app. Writing and deciding answer a message; opening the app does not.
+export type OwnerAct = Readonly<{ at: number; kind: 'wrote' | 'decided' | 'opened' }>;
+export const answersMessage = (act: OwnerAct): boolean => act.kind !== 'opened';
 // What the weekly review turns into preferences and skills: each message Waldo sent and what the owner did about it. A message is
-// ignored when the owner wrote nothing at all, on any surface, for IGNORED_AFTER_MS after it arrived.
-export const feedbackOn = (rows: readonly ToldRow[], now: number): readonly MessageFeedback[] => {
+// ignored when the owner neither wrote nor decided anything, on any surface, for IGNORED_AFTER_MS after it arrived.
+export const feedbackOn = (rows: readonly ToldRow[], now: number, acts: readonly OwnerAct[]): readonly MessageFeedback[] => {
   const ownerRows = rows.filter(entry => entry.actor === 'owner');
   return rows.filter(entry => entry.actor === 'waldo' && entry.kind !== 'declined').map(sent => {
     const about = ownerRows.filter(entry => entry.refersTo === sent.id);
-    const spokeAfter = ownerRows.some(entry => entry.at > sent.at && entry.at <= sent.at + IGNORED_AFTER_MS);
+    const spokeAfter = [...ownerRows, ...acts.filter(answersMessage)].some(entry => entry.at > sent.at && entry.at <= sent.at + IGNORED_AFTER_MS);
     return { toldId: sent.id, at: sent.at, surface: sent.surface, text: sent.text,
       reactions: about.filter(entry => entry.kind === 'reaction').map(entry => entry.text),
       edits: about.filter(entry => entry.kind === 'edit').map(entry => entry.text),

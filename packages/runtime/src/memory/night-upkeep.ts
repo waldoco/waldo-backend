@@ -1,7 +1,7 @@
 import { CONSTELLATION_DIGEST_KEY, type EpisodeIndex } from '../channels/episodes';
 import { barrierMemory } from '../context-composer/forget-barrier';
 import type { InboxPort } from '../inbox/store';
-import type { ToldRow } from '../output/told-today';
+import type { OwnerAct, ToldRow } from '../output/told-today';
 import type { JobBook, JobRow } from '../tasks/jobs';
 import { localDay } from '../tasks/loop-jobs';
 import type { MachineEnqueued, MachineHandler } from '../tasks/machine';
@@ -27,7 +27,7 @@ const WEEK_MS = 7 * 86_400_000;
 // life_review timers call review('night' | 'week'); the model may move or skip them.
 export type NightUpkeepDeps = Readonly<{
   book(): JobBook; kv: Kv; transaction<T>(work: () => T): T; memory: ClaimStore; episodes: EpisodeIndex; inbox: InboxPort;
-  now(): number; zone(): string; health(): boolean; setup(): string | undefined; told(since: number): readonly ToldRow[];
+  now(): number; zone(): string; health(): boolean; setup(): string | undefined; told(since: number): readonly ToldRow[]; acts(since: number): readonly OwnerAct[];
   wake(due: number): Promise<void>; log: UpkeepLog;
   flags: Readonly<{ validity: boolean; sources: boolean; people: boolean }>;
   // Onboarding's follow-up worker reads its own brief (onboarding/follow-ups.ts).
@@ -72,7 +72,7 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
     // inventory: the run's own list of what exists and the tool that reads each, for the weekly review's brief.
     review: async (which: MemoryReview, inventory?: readonly InventoryLine[]): Promise<void> => {
       if (which === 'night') return startNight();
-      await woke(deps.transaction(() => startWeeklyReview({ book: deps.book(), now: deps.now(), surface: 'app', held: held(), told: deps.told(deps.now() - WEEK_MS), timezone: deps.zone(),
+      await woke(deps.transaction(() => startWeeklyReview({ book: deps.book(), now: deps.now(), surface: 'app', held: held(), told: deps.told(deps.now() - WEEK_MS), acts: deps.acts(deps.now() - WEEK_MS), timezone: deps.zone(),
         ...(inventory ? { inventory } : {}) })));
     },
     brief: (text: string, row: Parameters<typeof memoryBriefFor>[2]) => memoryBriefFor({ claims: () => [...deps.memory.claims(), ...deps.memory.claims('promoted')], visible, setup: deps.setup,
