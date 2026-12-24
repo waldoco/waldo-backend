@@ -311,6 +311,14 @@ describe('AnthropicMessagesAdapter tool search', () => {
     if (result.ok) expect(result.data.output_items!.map((item) => item.type)).toEqual(['server_tool_use', 'tool_search_tool_result', 'tool_use']);
   });
 
+  it('a finished reply with no words is the end only on a request that may end quietly', async () => {
+    const base = gatewayRequest();
+    const ask = async (stop: string, quiet: boolean) => recording([reply([], stop)]).adapter.complete({ ...base, request: { ...base.request, ...(quiet ? { may_end_quietly: true as const } : {}) } });
+    expect(await ask('end_turn', true)).toMatchObject({ ok: true, data: { text: '', quiet_end: true } });
+    expect(await ask('end_turn', false)).toMatchObject({ ok: false, code: 'transient' });
+    expect(await ask('max_tokens', true)).toMatchObject({ ok: false, code: 'oversize' });
+  });
+
   it('stops continuing a response that keeps only searching, and fails it as an empty answer', async () => {
     const { bodies, adapter } = recording([reply([search, found], 'pause_turn')]);
     const base = gatewayRequest();

@@ -17,6 +17,7 @@ import { answerQuestion, ownerQuestions } from './questions';
 import { screenRoute, type ScreenPorts } from './screen-routes';
 import { firstReport } from './first-report';
 import type { InboxPort } from '../inbox/store';
+import { messageOutcomes, ownerActs, PATTERN_DAYS, replyPatternLine } from './message-outcomes';
 import { TOLD_KEPT_MS, TOLD_SURFACES, toldToday, type ToldSurface } from './told-today';
 import { BRIEF_OFF_REASON } from '../tasks/one-loop';
 
@@ -55,6 +56,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
   const told = () => toldToday(sql);
   // The goal the owner gave at setup, read from their quests; the first report carries it.
   const setupGoal = () => onboardingGoal(kv, questBook(sql, { timezone: kv.get<string>('timezone') ?? 'UTC', now: () => new Date(host.now()) }, () => crypto.randomUUID()), () => '').line();
+  const acts = (since: number) => tableExists(sql, 'inbox_facts') ? ownerActs(sql, since) : [];
   const sync = () => liveSync({
     kv, accept: ws => host.ctx.acceptWebSocket(ws, [LIVE_SYNC_TAG]), sockets: () => host.ctx.getWebSockets(LIVE_SYNC_TAG),
     silentPush: silentSyncPush({ ...host.push, kv }), now: host.now,
@@ -117,6 +119,13 @@ export const ownerOutput = (host: OwnerOutputHost) => {
       const at = host.now();
       told().recordOwner({ id: `app:rating:${messageId}:${at}`, at, surface: 'app', kind: 'reaction', text: rating === 'up' ? '👍' : rating === 'down' ? '👎' : 'took back their reaction', refersTo: { providerId: messageId } });
     },
+    // What the owner did after each message Waldo sent first: for a run to read, and for the outcome metric.
+    replyPattern(timezone: string): string {
+      const now = host.now(), since = now - PATTERN_DAYS * 86_400_000;
+      return replyPatternLine(told().since(since), acts(since), now, timezone);
+    },
+    messageOutcomes: (since: number, now: number) => messageOutcomes(told().since(since), acts(since), now),
+    acts,
     requestSync,
     sendSync,
     // The schedule row's run: the coalesced push goes now.

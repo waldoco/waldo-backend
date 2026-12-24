@@ -1131,7 +1131,7 @@ function decisionToHookResult(
 // a counter added to the schema fails typecheck here instead of landing in the owner text and tripping its field cap.
 const RESPONSE_ENVELOPE: Readonly<Record<Exclude<keyof LLMResponse, 'text' | 'tool_calls' | 'output_items'>, true>> = {
   model: true, input_tokens: true, output_tokens: true, cache_read_input_tokens: true, cache_write_input_tokens: true,
-  cache_write_1h_input_tokens: true, latency_ms: true, truncated: true, ttft_ms: true,
+  cache_write_1h_input_tokens: true, latency_ms: true, truncated: true, quiet_end: true, ttft_ms: true,
 };
 const RESPONSE_ENVELOPE_KEYS: ReadonlySet<string> = new Set(Object.keys(RESPONSE_ENVELOPE));
 

@@ -129,6 +129,9 @@ export const llmRequestSchema = z.strictObject({
   // With a scheduled profile: no run is expected within the hour, so the owner's memory files and history are kept five minutes,
   // not an hour; the head every owner shares keeps its hour. Others ignore it.
   owner_cache_minutes: z.literal(true).optional(),
+  // A pass whose work is its tool calls (keeping memory): a finished reply with no text and no call means it is done, and comes
+  // back as `quiet_end`. Without it such a reply is a miss, as it is for anyone waiting on words.
+  may_end_quietly: z.literal(true).optional(),
   // OpenAI reasoning effort for this call; without it the adapter sends the roster's effort for
   // the model (OPENAI_REASONING). Providers without a reasoning effort ignore it.
   reasoning_effort: reasoningEffortSchema.optional(),
@@ -172,11 +175,13 @@ export const llmResponseSchema = z
     latency_ms: z.int().nonnegative(),
     output_items: z.array(z.record(z.string(), z.unknown())).optional(),
     truncated: z.boolean().optional(),
+    // The model finished with nothing to say, on a request that allows it (`may_end_quietly`).
+    quiet_end: z.literal(true).optional(),
     // A streamed call's time from sending the request to the model's first output, in ms.
     ttft_ms: z.int().nonnegative().optional(),
   })
-  .refine((r) => r.text.length > 0 || r.tool_calls !== undefined, {
-    error: 'a response carries text or tool calls',
+  .refine((r) => r.text.length > 0 || r.tool_calls !== undefined || r.quiet_end === true, {
+    error: 'a response carries text or tool calls, or says it ended quietly',
     path: ['text'],
   })
   .refine((r) => PROVIDER_OF[r.model] !== 'workers_ai' || r.cache_read_input_tokens === 0, {

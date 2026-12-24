@@ -134,6 +134,13 @@ describe('llmRequest', () => {
 });
 
 describe('llmResponse metering', () => {
+  it('a response with no text and no call is refused unless it says it ended quietly', () => {
+    const { tool_calls: _calls, ...bare } = { ...baseResponse, text: '' } as Record<string, unknown>;
+    expect(llmResponseSchema.safeParse(bare).success).toBe(false);
+    expect(llmResponseSchema.safeParse({ ...bare, quiet_end: true }).success).toBe(true);
+    expect(llmResponseSchema.safeParse({ ...bare, quiet_end: false }).success).toBe(false);
+  });
+
   it('metering key set is exactly the contract fields, in order', () => {
     expect(Object.keys(llmResponseSchema.shape)).toEqual([
       'model',
@@ -147,6 +154,7 @@ describe('llmResponse metering', () => {
       'latency_ms',
       'output_items',
       'truncated',
+      'quiet_end',
       'ttft_ms',
     ]);
   });

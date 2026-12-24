@@ -137,7 +137,8 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
       }
       // A reply that is only reasoning (no text, no tool call) is a transient model miss: the provider asks once more,
       // and the tokens it cost still count.
-      if (text.length === 0 && toolCalls.length === 0) {
+      const quietEnd = text.length === 0 && toolCalls.length === 0 && input.request.may_end_quietly === true && response.status === 'completed';
+      if (text.length === 0 && toolCalls.length === 0 && !quietEnd) {
         return { ok: false, code: 'transient', error: 'OpenAI returned empty output', spent };
       }
       const parsed = {
@@ -148,6 +149,7 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
         output_items: [...searched, ...response.output].map((item) => item as unknown as Record<string, unknown>),
         latency_ms: Date.now() - startedAt,
         ...(incomplete ? { truncated: true } : {}),
+        ...(quietEnd ? { quiet_end: true as const } : {}),
         ...(ttftMs === undefined ? {} : { ttft_ms: ttftMs }),
       };
       this.onResponseMetadata?.({

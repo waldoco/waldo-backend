@@ -3,7 +3,7 @@ import type { InventoryLine } from '../prompt/run-context';
 import type { OwnerSkills } from '../skills/owner-skills';
 import { taskBrief, type JobBook, type JobRow } from '../tasks/jobs';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
-import { feedbackOn, type ToldRow } from '../output/told-today';
+import { feedbackOn, type ToldRow, type OwnerAct } from '../output/told-today';
 import type { ClaimStore } from './claims';
 import type { OpenQuestion } from './memory-files-context';
 import { OPEN_QUESTION_GOAL, openQuestionsOf } from './memory-pass';
@@ -52,10 +52,10 @@ export type WeeklyReviewProposal = z.infer<typeof weeklyReviewProposalSchema>;
 
 // The week as the worker's data, whole: every one of Waldo's messages with the owner's response to it, then what Waldo did or
 // declined, each line as written (whitespace folded). The owner's spend budget bounds the review, not a count.
-export const weeklyReviewItems = (rows: readonly ToldRow[], now: number) => {
+export const weeklyReviewItems = (rows: readonly ToldRow[], now: number, acts: readonly OwnerAct[]) => {
   const iso = (at: number) => new Date(at).toISOString().slice(0, 16);
   const folded = (text: string) => text.replace(/\s+/g, ' ');
-  const messages = feedbackOn(rows, now).map(sent => {
+  const messages = feedbackOn(rows, now, acts).map(sent => {
     const response = [sent.reactions.length ? `reacted ${sent.reactions.join(' ')}` : '', sent.edits.length ? 'edited it' : '', sent.undone ? 'undid it' : '', sent.replied ? 'replied' : '', sent.ignored ? 'no response in 12 hours' : ''].filter(Boolean).join(', ');
     return { ref: `told:${sent.toldId}`, detail: `${iso(sent.at)} Waldo on ${sent.surface ?? 'no surface'}: ${folded(sent.text)} | owner: ${response || 'nothing yet'}` };
   });
@@ -64,12 +64,12 @@ export const weeklyReviewItems = (rows: readonly ToldRow[], now: number) => {
   return [...messages, ...declined];
 };
 
-export type WeeklyReviewStartDeps = Readonly<{ book: JobBook; now: number; surface: string; held: readonly string[]; told: readonly ToldRow[]; timezone?: string; inventory?: readonly InventoryLine[] }>;
+export type WeeklyReviewStartDeps = Readonly<{ book: JobBook; now: number; surface: string; held: readonly string[]; told: readonly ToldRow[]; acts: readonly OwnerAct[]; timezone?: string; inventory?: readonly InventoryLine[] }>;
 // Writes this week's review job; one open at a time. Synchronous, for the caller's transaction.
 export const startWeeklyReview = (deps: WeeklyReviewStartDeps): MachineEnqueued => enqueueMachine(deps.book, {
   job: 'weekly_review', scope: 'owner', key: `machine:weekly_review:${new Date(deps.now).toISOString().slice(0, 10)}`, surface: deps.surface, effort: 'deep',
   text: { title: 'Reviewing your week and what I know about you', goal: goalWith(deps.inventory ?? []), done_when: DONE },
-  items: weeklyReviewItems(deps.told.filter(row => row.at > deps.now - WEEKLY_REVIEW_DAYS * DAY_MS), deps.now),
+  items: weeklyReviewItems(deps.told.filter(row => row.at > deps.now - WEEKLY_REVIEW_DAYS * DAY_MS), deps.now, deps.acts),
   ...(deps.timezone ? { timezone: deps.timezone } : {}), now: deps.now, deadlineAt: deps.now + DEADLINE_MS, maxRounds: WEEKLY_REVIEW_MAX_ROUNDS,
 }, deps.held);
 

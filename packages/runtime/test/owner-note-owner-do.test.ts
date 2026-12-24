@@ -22,10 +22,12 @@ import { endRunCall, nothingToSend } from './helpers/run-end';
 // sent mail and the calendar, proposes rings and asks the owner once. Synthetic owner text and people throughout.
 type Call = Readonly<{ name: string; arguments: string }>;
 type Request = import('../src/llm/provider').LLMGatewayRequest['request'];
-const model = vi.hoisted(() => ({ script: [] as { name: string; arguments: string }[], notes: [] as string[], requests: [] as string[], passes: [] as Request[] }));
+const model = vi.hoisted(() => ({ script: [] as { name: string; arguments: string }[], notes: [] as string[], silent: false, requests: [] as string[], passes: [] as Request[] }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const { OWNER_NOTE_PASS: PASS } = await import('../src/memory/owner-note');
+  const { OpenAIResponsesAdapter } = await import('../src/llm/openai');
+  const silent = new OpenAIResponsesAdapter({ apiKey: 'synthetic-fixture', client: { responses: { create: async () => ({ id: 'r', status: 'completed', output_text: '', output: [{ type: 'reasoning', summary: [] }], usage: { input_tokens: 1, output_tokens: 1 } }) } } as never });
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     const sent = JSON.stringify(request);
     const reply = (call?: Call) => ({ ok: true as const, data: { model: request.request.model, text: call ? '' : 'Done.', ...(call ? { tool_calls: [{ call_id: `c${model.requests.length}`, ...call }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
@@ -34,7 +36,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
     if (JSON.stringify(request.request.system ?? '').includes(JSON.stringify(PASS).slice(1, 60))) {
       model.passes.push(request.request);
       const content = !request.request.tool_turns?.length ? model.notes.shift() : undefined;
-      if (content === undefined) return reply();
+      if (content === undefined) return model.silent ? silent.complete(request) : reply();
       const revision = Number(/<profile revision=\\?"(\d+)/.exec(JSON.stringify(request.request.messages))?.[1] ?? 0);
       return reply({ name: 'memory_files', arguments: JSON.stringify({ command: 'write', path: 'profile', read_revision: revision, content, reason: 'what the run showed' }) });
     }
@@ -64,7 +66,7 @@ const EDGE: Record<string, unknown> = {
 };
 
 beforeEach(() => {
-  model.script = []; model.notes = []; model.requests = []; model.passes = [];
+  model.script = []; model.notes = []; model.silent = false; model.requests = []; model.passes = [];
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -135,6 +137,18 @@ describe('the note of what Waldo knows of the owner', () => {
       expect(loopRuns().at(-1)).toContain('the Pune investor meeting on Friday');
       expect(memoryFiles(state.storage.sql).read('profile').revision).toBe(1);
       expect(hops(state, 'owner_note')).toEqual([1, 1]);
+    });
+  });
+
+  it.each([[['Waiting on the deck from Priya.']], [[]]] as const)('a pass that ends without a word is done, not failed, whether it saved something (%j) or had nothing to save', async (notes) => {
+    await inOwner(`owner-note-silent-${notes.length}`, async ({ state, alarm, arm, profile }) => {
+      model.notes = [...notes]; model.silent = true;
+      model.script = [endRunCall(nothingToSend('nothing new'))];
+      await arm('check-deck', 'Check whether the deck went out.');
+      await alarm();
+      expect(model.passes).toHaveLength(notes.length + 1);
+      expect(hops(state, 'owner_note')).toEqual([1]);
+      if (notes[0]) expect(profile()).toContain(notes[0]);
     });
   });
 

@@ -197,6 +197,13 @@ describe('OpenAIResponsesAdapter', () => {
     });
     expect(calls).toBe(1);
   });
+  it('on a request that may end quietly, a finished reply with no words is the end; one cut short is still a failure', async () => {
+    const answer = (status: string, extra = {}) => new OpenAIResponsesAdapter({ apiKey: 'test-key', client: client(async () => ({ id: 'r', status, output_text: '', output: [{ type: 'reasoning', summary: [] }], usage: { input_tokens: 4, output_tokens: 2 }, ...extra }) as never) })
+      .complete({ ...gatewayRequest(), request: { ...gatewayRequest().request, may_end_quietly: true } });
+    expect(await answer('completed')).toMatchObject({ ok: true, data: { text: '', quiet_end: true, input_tokens: 4, output_tokens: 2 } });
+    expect(await answer('incomplete', { incomplete_details: { reason: 'max_output_tokens' } })).toMatchObject({ ok: false, code: 'oversize' });
+    expect(await answer('failed')).toMatchObject({ ok: false, code: 'transient' });
+  });
   it('a round whose items were not kept (empty) is rebuilt from its records: no id, no reasoning, the kept arguments', async () => {
     let sent: Array<Record<string, unknown>> = [];
     const adapter = new OpenAIResponsesAdapter({
