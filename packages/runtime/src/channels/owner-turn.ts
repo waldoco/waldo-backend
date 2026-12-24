@@ -463,6 +463,8 @@ export const createOwnerResponder = (
           ...(format ? { response_format: format } : {}), ...(attachments ? { attachments: [...attachments] } : {}),
           ...(tools ? brainTools(tools, providerSearch && purpose === 'reply') : {}), ...(turns?.length ? { tool_turns: [...turns] } : {}),
           ...(tools && ownerTurnActive && purpose === 'reply' ? { web_search: searchLocation(clock.timezone) } : {}),
+          // The passes that keep the memory files: their work is the writes, so the model may stop without a word.
+          ...(purpose.startsWith('memory') && (tools || turns?.length) ? { may_end_quietly: true as const } : {}),
         };
       },
       // Only the owner's own reply has a floor line; a side job that exhausts its route fails to its caller.
