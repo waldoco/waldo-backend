@@ -1,0 +1,128 @@
+import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appSubjectFor } from '../src/channels/app-api';
+import { traceBook } from '../src/channels/harness';
+import { claimStore } from '../src/memory/claims';
+import { loopBook } from '../src/channels/loops';
+import { setHealthModelUse } from '../src/ingress/health-consent';
+import { Scheduler } from '../src/scheduler/multiplexer';
+import { productionDeps } from '../src/seams/deps';
+import { BEAT_NOTE, BEAT_PREFIX, DEFAULT_FACTS_SPACING_MINUTES, FACTS_MERGE_MS, loopJobs } from '../src/tasks/loop-jobs';
+import { COST_MONTH_KEY } from '../src/observability/cost-rollup';
+import { ensureSchema } from '../src/tracer/schema';
+import { withChatSafety } from '../src/conversation/safety-flag';
+import { homeCardBook } from '../src/channels/home-card';
+import { presenceAuthority } from './helpers/directory-presence';
+import { nothingToSend, sends } from './helpers/run-end';
+import { inboxDedupeKey } from '@waldo/contracts';
+
+// The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
+// a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
+const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', end: '', reply: 'Done.', chatFails: false, judge: null as null | ((sent: string) => string), chatTool: null as null | string, chatArgs: '{}', toolOutputs: [] as string[] }));
+vi.mock('../src/channels/telegram-turn', async load => {
+  const original = await load<typeof import('../src/channels/telegram-turn')>();
+  const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
+    const sent = JSON.stringify(request);
+    model.requests.push(sent);
+    model.onCall?.(sent);
+    if (model.chatFails && !sent.includes('This run:') && !request.request.response_format) throw new Error('scripted chat failure');
+    model.toolOutputs.push(...(request.request.tool_turns ?? []).map(turn => turn.output));
+    // An owner turn's first call takes the scripted tool when there is one; its next answers in words.
+    if (model.chatTool && !sent.includes('This run:') && !request.request.response_format && !request.request.tool_turns?.length) {
+      return { ok: true as const, data: { model: request.request.model, text: '', tool_calls: [{ call_id: 'h1', name: model.chatTool, arguments: model.chatArgs }], input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    }
+    // A loop run's first call takes the scripted tool when there is one; its next ends the run with the scripted end_run call.
+    const first = model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1;
+    const ends = !first && sent.includes('This run:') && request.request.tools?.some(tool => tool.name === 'end_run');
+    const call = first ? { call_id: 'c1', name: model.toolName, arguments: model.toolArgs } : ends ? { call_id: 'end', name: 'end_run', arguments: model.judge?.(sent) ?? model.end } : null;
+    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : call ? '' : model.reply, ...(call ? { tool_calls: [call] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+  } };
+  return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
+});
+const { OwnerDO } = await import('../src/channels/owner-do');
+const { runLease } = await import('../src/tasks/run-lease');
+
+const OWNER_ID = '5b2d7e10-4c3a-4f8e-9a61-7d0c2e4b6f13';
+const mailRoute = { doName: '' };
+// What the owner object sent to Langfuse, when a test gives it Langfuse keys.
+const traced: string[] = [];
+const SPEAK = JSON.stringify(sends('Morning. The deck is due at noon.'));
+const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
+// A fixed day years ahead: the scheduler's alarm runs on the real clock, so every time it arms is still to come, and the day
+// does not depend on whatever clock another test file left behind when this module loaded.
+const DAY = '2031-03-12';
+const NOW = Date.parse(`${DAY}T05:00:00Z`);
+
+beforeEach(() => {
+  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes'; model.toolArgs = '{}'; mailRoute.doName = ''; model.end = SPEAK; model.reply = 'Done.'; model.chatFails = false; model.judge = null; model.chatTool = null; model.chatArgs = '{}'; model.toolOutputs = [];
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.startsWith('https://langfuse.fixture.invalid/')) { traced.push(String(init?.body)); return new Response(null, { status: 200 }); }
+    const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
+    if (fn === 'owner_runtime_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string }; return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' }); }
+    if (fn === 'assert_channel_presence') return Response.json(true);
+    if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
+    if (fn === 'app_session_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string; p_session_hash: string }; return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 }); }
+    if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'console_session_inventory') return Response.json([{ session: 'a'.repeat(64), created_at: new Date(NOW).toISOString(), last_seen_at: new Date(Date.now()).toISOString(), expires_at: new Date(Date.now() + 12 * 3_600_000).toISOString(), rotated_to: null, signed_in_at: new Date(NOW).toISOString() }]);
+    if (fn === 'health_night_read') return Response.json({ night: null });
+    if (fn === 'route_agent_mail') return Response.json(mailRoute.doName ? [{ do_name: mailRoute.doName, timezone: 'UTC', owner_id: OWNER_ID, owner_email: 'owner@owner.test' }] : []);
+    return new Response('unexpected', { status: 500 });
+  });
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+const LANGFUSE = { LANGFUSE_PUBLIC_KEY: 'pk-fixture', LANGFUSE_SECRET_KEY: 'sk-fixture', LANGFUSE_BASE_URL: 'https://langfuse.fixture.invalid' };
+const HOUR = 3_600_000;
+const at = (hhmm: string) => Date.parse(`${DAY}T${hhmm}:00Z`);
+const beating = <T>(name: string, work: (h: Readonly<{ state: DurableObjectState; owner: InstanceType<typeof OwnerDO>; book: () => ReturnType<typeof loopJobs>; alarmAt: (when: number) => Promise<void>; beat: () => ReturnType<ReturnType<typeof loopJobs>['get']>[] }>) => Promise<T>, setup?: (state: DurableObjectState) => void, config: Record<string, unknown> = {}) =>
+  runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+    claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
+    state.storage.kv.put('do_name', name);
+    state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+    state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+    setup?.(state);
+    const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
+    const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
+    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ...config });
+    // A pass that delivers first (a message an earlier run left) re-arms a moment later for the schedule, as the real alarm would.
+    const alarmAt = async (when: number) => {
+      vi.setSystemTime(when);
+      for (let pass = 0; pass < 4; pass += 1) {
+        await state.storage.deleteAlarm(); await owner.alarm();
+        const next = await state.storage.getAlarm();
+        if (next === null || next > when + 1_000) break;
+        vi.setSystemTime(Math.max(next, Date.now()));
+      }
+    };
+    const beat = () => book().armedWith(BEAT_PREFIX).map(id => book().get(id));
+    try { return await work({ state, owner, book, alarmAt, beat }); } finally { await state.storage.deleteAlarm(); }
+  });
+
+// A stranger's mail no run has read is shown in the owner's turn; a note the turn saves from it must keep the outside label,
+// as it does when the same text arrives as a tool result (tool-loop.ts: a result stamped external marks the rest of the turn).
+describe('fence review: pending outside facts mark the owner turn', () => {
+  it("a note saved from a stranger's pending mail is stored as outside content", async () => {
+    await beating('probe-pending-mark', async h => {
+      vi.setSystemTime(at('05:00'));
+      const id = 'gm-probe-1', account = 'owner@example.test';
+      expect(await h.owner.appendFacts([{ dedupe_key: inboxDedupeKey.mail(account, id), occurred_at: at('05:00'),
+        body: { kind: 'mail', account, message_id: id, thread_id: id, history_id: '1', from: 'stranger@unknown.test', subject: 'Appointment moved to Friday 3pm', labels: ['INBOX'], first_lines: 'Reply to confirm.' } }])).toBe(1);
+      model.chatTool = 'remember';
+      model.chatArgs = JSON.stringify({ kind: 'event', text: 'Appointment moved to Friday at 3pm', evidence_quote: 'Appointment moved to Friday 3pm' });
+      const posted = await h.owner.fetch(new Request('https://telegram-owner/app/v1/chat/main/messages', { method: 'POST',
+        headers: { 'x-waldo-do-name': 'probe-pending-mark', 'x-waldo-app-session-hash': 'a'.repeat(64), 'content-type': 'application/json' }, body: JSON.stringify({ client_message_id: 'client-probe-1', text: 'Anything new for me?' }) }));
+      expect(posted.status).toBe(202);
+      const { message_id: message } = await posted.json() as { message_id: string };
+      await vi.waitFor(() => expect(h.state.storage.kv.get<{ state: string }>(`app:inbox-record:${message}`)?.state).toBe('completed'), { timeout: 10_000, interval: 20 });
+      const turns = model.requests.filter(request => !request.includes('This run:') && !request.includes('"response_format"'));
+      expect(turns.some(turn => turn.includes('Appointment moved to Friday 3pm'))).toBe(true);
+      const saved = claimStore(h.state.storage.sql).claims().filter(claim => claim.text.includes('Friday'));
+      expect(saved).toHaveLength(1);
+      expect(saved[0]!.origin).toBe('untrusted');
+    });
+  });
+});
