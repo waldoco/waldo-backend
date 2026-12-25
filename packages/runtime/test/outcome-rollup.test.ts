@@ -25,7 +25,7 @@ describe('what a run was about', () => {
 
 describe('the outcome days', () => {
   it('adds runs up by day, result and topic, and sends whole days under a signature over the exact rows', async () => {
-    const { rollup, calls } = setup(undefined, [{ at: NOW - DAY, outcome: 'answered' }, { at: NOW - DAY + 1, outcome: 'nothing' }]);
+    const { rollup, calls } = setup(undefined, [{ at: NOW - DAY, outcome: 'answered', unseen: false }, { at: NOW - DAY + 1, outcome: 'nothing', unseen: true }]);
     await rollup.settled(run('silent', { mail: 1 }), [], 0.02, NOW);
     await rollup.settled(run('act', { mail: 1 }), [], 0.03, NOW);
     await rollup.settled(run('speak'), ['get_health'], 0.1, NOW);
@@ -35,7 +35,7 @@ describe('the outcome days', () => {
     expect(body.runs).toEqual([
       { day: '2026-12-24', result: 'silent', topics: 'mail', runs: 2, usd: 0.05 }, { day: '2026-12-24', result: 'sent', topics: 'health', runs: 1, usd: 0.1 },
       { day: '2026-12-24', result: 'held', topics: '', runs: 1, usd: 0.01 }]);
-    expect(body.messages).toEqual([{ day: '2026-12-23', sent: 2, answered: 1, opened: 0, nothing: 1, waiting: 0 }]);
+    expect(body.messages).toEqual([{ day: '2026-12-23', sent: 2, answered: 1, opened: 0, nothing: 1, waiting: 0, unseen: 1 }]);
   });
 
   it('loses nothing when a send fails: the next one carries the whole day', async () => {

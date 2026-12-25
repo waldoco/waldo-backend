@@ -94,6 +94,12 @@ describe('the month\'s spend line through the owner object', () => {
     expect(ran).toMatchObject({ crossed: false, held: false, nightlyRan: true, loopRan: true, loopModels: [CHAT], told: [] });
   });
 
+  it('an owner exempt for one month keeps the chat model in it and takes the small one in any other', async () => {
+    expect(await ownWork('spend-line-month', 60, `${OWNER_ID}@2026-11`)).toMatchObject({ crossed: false, loopModels: [CHAT] });
+    model.requests = [];
+    expect(await ownWork('spend-line-other-month', 60, `${OWNER_ID}@2026-10`)).toMatchObject({ crossed: true, loopModels: [SMALL] });
+  });
+
   it('a malformed unlimited list exempts nobody: the small model runs', async () => {
     const past = await ownWork('spend-line-malformed', 60, `${OWNER_ID};someone`);
     expect(past).toMatchObject({ crossed: true, nightlyRan: true, loopModels: [SMALL] });

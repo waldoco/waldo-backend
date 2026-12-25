@@ -157,6 +157,7 @@ const expectedMigrations = [
   '20261215100000_waldo_cost_by_run_kind.sql',
   '20261220090000_waldo_passkeys.sql',
   '20261224060000_waldo_outcome_metric.sql',
+  '20261225050000_waldo_unseen_messages.sql',
 ];
 
 const migrationDir = new URL('../supabase/migrations/', import.meta.url);

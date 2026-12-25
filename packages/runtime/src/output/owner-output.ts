@@ -18,6 +18,7 @@ import { screenRoute, type ScreenPorts } from './screen-routes';
 import { firstReport } from './first-report';
 import type { InboxPort } from '../inbox/store';
 import { messageOutcomes, ownerActs, PATTERN_DAYS, replyPatternLine } from './message-outcomes';
+import { messageSight } from './message-sight';
 import { TOLD_KEPT_MS, TOLD_SURFACES, toldToday, type ToldSurface } from './told-today';
 import { BRIEF_OFF_REASON } from '../tasks/one-loop';
 
@@ -56,7 +57,8 @@ export const ownerOutput = (host: OwnerOutputHost) => {
   const told = () => toldToday(sql);
   // The goal the owner gave at setup, read from their quests; the first report carries it.
   const setupGoal = () => onboardingGoal(kv, questBook(sql, { timezone: kv.get<string>('timezone') ?? 'UTC', now: () => new Date(host.now()) }, () => crypto.randomUUID()), () => '').line();
-  const acts = (since: number) => tableExists(sql, 'inbox_facts') ? ownerActs(sql, since) : [];
+  const sight = messageSight(host.ctx.storage, host.now);
+  const acts = (since: number) => [...(tableExists(sql, 'inbox_facts') ? ownerActs(sql, since) : []), ...sight.opens(since)];
   const sync = () => liveSync({
     kv, accept: ws => host.ctx.acceptWebSocket(ws, [LIVE_SYNC_TAG]), sockets: () => host.ctx.getWebSockets(LIVE_SYNC_TAG),
     silentPush: silentSyncPush({ ...host.push, kv }), now: host.now,
@@ -122,9 +124,17 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     // What the owner did after each message Waldo sent first: for a run to read, and for the outcome metric.
     replyPattern(timezone: string): string {
       const now = host.now(), since = now - PATTERN_DAYS * 86_400_000;
-      return replyPatternLine(told().since(since), acts(since), now, timezone);
+      const rows = told().since(since);
+      return replyPatternLine(rows, acts(since), now, timezone, sight.unseen(rows));
     },
-    messageOutcomes: (since: number, now: number) => messageOutcomes(told().since(since), acts(since), now),
+    messageOutcomes(since: number, now: number) {
+      const rows = told().since(since);
+      return messageOutcomes(rows, acts(since), now, sight.unseen(rows));
+    },
+    unseen: (since: number) => sight.unseen(told().since(since)),
+    pushed: sight.pushed,
+    // The app read Main chat's newest page, which it does only while it is open.
+    chatRead: () => sight.opened(told().since(host.now() - TOLD_KEPT_MS)),
     acts,
     requestSync,
     sendSync,
