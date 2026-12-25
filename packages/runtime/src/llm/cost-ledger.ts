@@ -27,14 +27,14 @@ export type SpendLineDeps = Readonly<{
 }>;
 
 // SPEND_UNLIMITED_OWNERS: a comma-separated list of directory owner ids (UUIDs) the spend line never moves (owner ruling, 30
-// November). Matched against the owner object's principal ref (prn_<uuid without hyphens>). A list with any entry that is not
-// a UUID exempts nobody, so a typo never lifts the line for everyone or for the wrong owner.
-const OWNER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export const spendUnlimited = (list: string | undefined, principalRef: string | undefined): boolean => {
+// November). `<id>@<YYYY-MM>` holds for that UTC month only. Matched against the owner object's principal ref (prn_<uuid without
+// hyphens>). A list with any malformed entry exempts nobody, so a typo never lifts the line for everyone or for the wrong owner.
+const EXEMPT = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:@(\d{4}-(?:0[1-9]|1[0-2])))?$/;
+export const spendUnlimited = (list: string | undefined, principalRef: string | undefined, now: number): boolean => {
   if (!list || !principalRef) return false;
-  const ids = list.split(',').map(id => id.trim().toLowerCase());
-  if (!ids.every(id => OWNER_ID.test(id))) return false;
-  return ids.some(id => `prn_${id.replaceAll('-', '')}` === principalRef);
+  const entries = list.split(',').map(entry => EXEMPT.exec(entry.trim().toLowerCase())), current = new Date(now).toISOString().slice(0, 7);
+  if (!entries.every(entry => entry !== null)) return false;
+  return entries.some(([, id, month]) => `prn_${id!.replaceAll('-', '')}` === principalRef && (month === undefined || month === current));
 };
 
 // Whether `work` (an owner job kind, or 'waldo_task') runs on the small model now. The crossing is logged and told to the

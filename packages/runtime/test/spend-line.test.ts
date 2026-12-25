@@ -91,15 +91,20 @@ describe('the month\'s spend line', () => {
 
 describe('the unlimited list', () => {
   const ID = '2f8a6c40-1b3d-4e5f-9a7b-6c5d4e3f2a1b', OTHER = '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f';
-  const ref = (id: string) => `prn_${id.replaceAll('-', '')}`;
+  const NOW = Date.UTC(2026, 11, 25), ref = (id: string) => `prn_${id.replaceAll('-', '')}`;
   it('names owners by id: a listed owner is unlimited, any other is not', () => {
-    expect(spendUnlimited(`${ID}, ${OTHER.toUpperCase()}`, ref(ID))).toBe(true);
-    expect(spendUnlimited(` ${OTHER} `, ref(OTHER))).toBe(true);
-    expect(spendUnlimited(OTHER, ref(ID))).toBe(false);
-    expect(spendUnlimited(undefined, ref(ID))).toBe(false);
-    expect(spendUnlimited(ID, undefined)).toBe(false);
+    expect(spendUnlimited(`${ID}, ${OTHER.toUpperCase()}`, ref(ID), NOW)).toBe(true);
+    expect(spendUnlimited(` ${OTHER} `, ref(OTHER), NOW)).toBe(true);
+    expect(spendUnlimited(OTHER, ref(ID), NOW)).toBe(false);
+    expect(spendUnlimited(undefined, ref(ID), NOW)).toBe(false);
+    expect(spendUnlimited(ID, undefined, NOW)).toBe(false);
+  });
+  it('an entry with a month holds for that UTC month only', () => {
+    const list = `${ID}@2026-12,${OTHER}`, last = Date.UTC(2026, 11, 31, 23, 59, 59), next = Date.UTC(2027, 0, 1);
+    expect([spendUnlimited(list, ref(ID), last), spendUnlimited(list, ref(ID), next)]).toEqual([true, false]);
+    expect([spendUnlimited(list, ref(OTHER), last), spendUnlimited(list, ref(OTHER), next)]).toEqual([true, true]);
   });
   it('a malformed list exempts nobody', () => {
-    for (const list of [`${ID},not-an-id`, `${ID};${OTHER}`, '*', '', ',', `${ID},`]) expect(spendUnlimited(list, ref(ID)), list).toBe(false);
+    for (const list of [`${ID},not-an-id`, `${ID};${OTHER}`, '*', '', ',', `${ID},`, `${ID}@`, `${ID}@2026-13`, `${ID}@2026-12-31`, `${ID},${OTHER}@soon`]) expect(spendUnlimited(list, ref(ID), NOW), list).toBe(false);
   });
 });
