@@ -131,7 +131,7 @@ describe('pushing the owner\'s app', () => {
 
   it('a failed or refused send is logged and never thrown, and a reply\'s still starts its coalescing window', async () => {
     const down = fixture({ send: (async () => { throw new Error('network'); }) as unknown as typeof fetch });
-    await expect(down.push('brief')).resolves.toBeUndefined();
+    await expect(down.push('brief')).resolves.toBe(false);
     expect(down.logged).toEqual([{ code: 'send_failed', count: 0 }]);
     await down.push('reply');
     expect(down.store.get('app_push_reply_last_v2')).toBe(down.clock.now);
@@ -154,7 +154,7 @@ describe('pushing the owner\'s app', () => {
 
   it('a retire that fails is logged and never thrown; the next push meets the same answer and retires again', async () => {
     const { push, logged } = fixture({ send: answering([gone]), retire: async () => { throw new Error('directory unavailable'); } });
-    await expect(push('brief')).resolves.toBeUndefined();
+    await expect(push('brief')).resolves.toBe(false);
     expect(logged).toEqual([{ code: 'partial', count: 0 }, { code: 'retire_failed', count: 1 }]);
   });
 });

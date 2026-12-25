@@ -914,7 +914,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const kv = this.ctx.storage.kv;
     if (this.env.REENGAGE_PROACTIVE !== '1' || !record.id.startsWith(WHATSAPP_COPY_PREFIX) || !this.appBound()) return;
     if (windowPushed(kv, this.ownerDay(Date.now()))) return;
-    await this.setup('app').push('copy');
+    if (await this.setup('app').push('copy')) this.output().pushed(record.id.slice(WHATSAPP_COPY_PREFIX.length));
   }
   // A notice outside any turn, on `surface` as OUTSIDE_TURN_NOTICE declares. A transcript write is made under the turn queue
   // the caller holds, as every other writer of that transcript does. 'blocked': it certainly did not leave (the gate refused,
@@ -1726,7 +1726,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return async (text, send) => {
       if (!this.reached()) return this.keepUnreached(text);
       const thread = send?.thread !== undefined && open(send.thread) ? send.thread : undefined;
-      const notify = (row: string) => { if (send?.push !== false) this.ctx.waitUntil(this.setup('app').push('message').catch(() => undefined)); return row; };
+      const notify = (row: string) => { if (send?.push !== false) this.ctx.waitUntil(this.setup('app').push('message').then(sent => { if (sent) this.output().pushed(row); }).catch(() => undefined)); return row; };
       const kind = send?.outbox ? undefined : send?.answers ? 'answer' : send?.copyOf === 'day_card' ? 'day_card' : send?.copyOf === 'day_update' ? 'update_card' : 'message';
       try { return notify(await write(text, thread, send?.replies, kind)); } catch (error) { if (error === closed) return notify(await write(text, undefined, send?.replies, kind)); throw error; }
     };
@@ -2281,7 +2281,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const shows=this.env.MEMORY_USED_SHOWN==='1'&&appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'chat')>=APP_CHAT_MEMORY_USED_REVISION;
       const charts=appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'chat')>=APP_CHAT_CHART_REVISION;
       const healthCharts=this.env.HEALTH_CHARTS==='1'&&appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'chat')>=APP_CHAT_HEALTH_CHART_REVISION;
-      try{return Response.json(await this.appChatPage(name,hash,undefined,url.searchParams.get('cursor'),Number(url.searchParams.get('limit')??20),at,rated,appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'approvals'),shows,charts,healthCharts,appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'chat')),{headers:{'cache-control':'no-store'}});}
+      try{const page=await this.appChatPage(name,hash,undefined,url.searchParams.get('cursor'),Number(url.searchParams.get('limit')??20),at,rated,appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'approvals'),shows,charts,healthCharts,appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'chat'));if(!url.searchParams.has('cursor'))this.output().chatRead();return Response.json(page,{headers:{'cache-control':'no-store'}});}
       catch(error){logAppReadFailure('app_history_read',at.step,error);return fail(503);}
     }
     return fail(404);
@@ -5172,7 +5172,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const desk = approvalDesk(storage.sql, {
       edited: (approvalId: string, summary: string) => this.output().cardEdited(approvalId, summary), inbox: (windowMs?: number) => this.loopInbox(windowMs),
       effects, googleTasks: () => googleTasks, currentRunRef, appReplyRef: () => this.activeApp?.id, ownerRef, ownerRefAliases, grants, freeWindowOffers: () => this.env.FREE_WINDOW_OFFERS === '1',
-      approvesInChat: () => this.env.APPROVE_IN_CHAT === '1', appPush: approvalId => push('approval', approvalId),
+      approvesInChat: () => this.env.APPROVE_IN_CHAT === '1', appPush: async approvalId => { await push('approval', approvalId); },
       // The deploy's master switch and the owner's "Just do it" choice: off, every consequential effect is a card as before.
       autonomous: () => actsWithoutAsking(storage.kv, this.env.AUTONOMOUS_BY_DEFAULT === '1'), ownerTurns: () => this.env.AUTONOMY_OWNER_TURNS === '1', bindRecipients: () => true,
       // The recipient guard's last look: the owner's Gmail sent folder and saved Google Contacts, with the grants they already hold.
@@ -6003,7 +6003,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // Onboarding's follow-ups: one machine job per new set of setup answers; its worker proposes, the brain keeps them once.
     const followUps = setupFollowUps({ sql: storage.sql, book: () => this.jobs(), claims: memory, loops, goal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), healthMemory: () => healthMemoryOn(identity), now: Date.now,
       newId: () => crypto.randomUUID(), transaction: work => storage.transactionSync(work), wake: due => armTaskJobsWake(storage, due), log: entry => log({ trace: 'onboarding:follow_ups', hop: 'setup_follow_ups', ms: 0, ok: true, code: entry.code, ...(entry.detail ? { detail: entry.detail } : {}) }) });
-    const upkeep = nightUpkeep({ openQuestions: (questions, outside) => { files$.openQuestions(questions, outside); }, setupBrief: row => followUps.brief(row), book: () => this.jobs(), kv: storage.kv, transaction: work => storage.transactionSync(work), memory, episodes, inbox: inboxStore(storage.sql, Date.now), now: Date.now, zone: () => clock.timezone, health: () => healthMemoryOn(identity), setup: joinSetup, told: since => toldToday(storage.sql).since(since), acts: since => this.output().acts(since), wake: due => armTaskJobsWake(storage, due), log, flags: { validity: this.env.MEMORY_VALIDITY === '1', sources: this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1', people: this.env.PEOPLE_MAP === '1' } });
+    const upkeep = nightUpkeep({ openQuestions: (questions, outside) => { files$.openQuestions(questions, outside); }, setupBrief: row => followUps.brief(row), book: () => this.jobs(), kv: storage.kv, transaction: work => storage.transactionSync(work), memory, episodes, inbox: inboxStore(storage.sql, Date.now), now: Date.now, zone: () => clock.timezone, health: () => healthMemoryOn(identity), setup: joinSetup, told: since => toldToday(storage.sql).since(since), acts: since => this.output().acts(since), unseen: since => this.output().unseen(since), wake: due => armTaskJobsWake(storage, due), log, flags: { validity: this.env.MEMORY_VALIDITY === '1', sources: this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1', people: this.env.PEOPLE_MAP === '1' } });
     const nightlyPass = recordedRun(runs, 'nightly', NIGHTLY_RUN, async (entry: ScheduleEntry) => {
       const trace = `${entry.id}:${entry.occurrence_at}`;
       const started = Date.now();
@@ -6243,7 +6243,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // Any other record that reached the app is pushed once, as a message, now that every part is there. The surface is the
       // record's own, not the settling pass's: one pass also settles what it sent by Telegram. An in-place edit of a card tells
       // the owner nothing new, so it raises none.
-      if (delivered && surface && PUSHED_ON_DELIVERY[surface] && !record.calendarPrep && !record.inPlace) this.ctx.waitUntil(push(!record.checkUp ? 'message' : asksCheckUp(record.replies) ? 'check_up_ask' : 'check_up'));
+      if (delivered && surface && PUSHED_ON_DELIVERY[surface] && !record.calendarPrep && !record.inPlace) this.ctx.waitUntil(push(!record.checkUp ? 'message' : asksCheckUp(record.replies) ? 'check_up_ask' : 'check_up').then(sent => { if (sent) this.output().pushed(record.id); }));
       // An update card counts as sent, for the next main card, only once it reached the owner.
       if (record.update) {
         if (delivered) updates.pushed(record.update.recordId, record.payload.text, Date.now());

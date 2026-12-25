@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(17);
+select plan(20);
 delete from vault.secrets where name = 'waldo_router_hmac';
 select vault.create_secret('test-router-secret', 'waldo_router_hmac');
 create function pg_temp.at() returns bigint language sql as $$ select extract(epoch from now())::bigint $$;
@@ -30,6 +30,11 @@ select is(pg_temp.days('do-outcome', pg_temp.body(jsonb_build_array(pg_temp.run(
 select is((select array[runs, usd_estimate] from waldo.run_outcome_daily where owner_id = '10000000-0000-0000-0000-0000000000d1' and result = 'silent'), array[4, 0.40]::numeric[], 'a later send replaces the day, never adds to it');
 select throws_ok($$ select pg_temp.days('do-outcome', pg_temp.body(jsonb_build_array(pg_temp.run('silent', 'sleep', 1, 0)), '[]')) $$, '23514', null, 'an unknown topic is rejected');
 select throws_ok($$ select pg_temp.days('do-outcome', pg_temp.body('[]', jsonb_build_array(jsonb_build_object('day', current_date, 'sent', 5, 'answered', 1, 'opened', 0, 'nothing', 0, 'waiting', 0)))) $$, '23514', null, 'message counts must add up');
+
+select is((select unseen from waldo.message_outcome_daily where owner_id = '10000000-0000-0000-0000-0000000000d1'), 0::bigint, 'a Worker that sends no unseen count writes 0');
+select pg_temp.days('do-outcome', pg_temp.body('[]', jsonb_build_array(jsonb_build_object('day', current_date, 'sent', 4, 'answered', 1, 'opened', 1, 'nothing', 2, 'waiting', 0, 'unseen', 1))));
+select is((select array[nothing, unseen] from waldo.outcome_metric_daily where owner_id = '10000000-0000-0000-0000-0000000000d1'), array[2, 1]::bigint[], 'unseen messages are counted inside the ones nothing shows after');
+select throws_ok($$ select pg_temp.days('do-outcome', pg_temp.body('[]', jsonb_build_array(jsonb_build_object('day', current_date, 'sent', 1, 'answered', 1, 'opened', 0, 'nothing', 0, 'waiting', 0, 'unseen', 1)))) $$, '23514', null, 'a message something shows after is never unseen');
 
 insert into waldo.cost_ledger_daily (owner_id, day, kind, model, calls, usd_estimate) values
   ('10000000-0000-0000-0000-0000000000d1', current_date, 'proactive', 'm', 9, 0.60), ('10000000-0000-0000-0000-0000000000d1', current_date, 'worker', 'm', 1, 0.20),

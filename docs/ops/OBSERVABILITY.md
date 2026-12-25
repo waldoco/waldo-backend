@@ -160,16 +160,18 @@ where l.day >= current_date - 30 group by 1, 2 order by 2 desc, 3 desc;
 
 ### Spend per message the owner acted on
 
-`waldo.outcome_metric_daily` (migration `20261224060000_waldo_outcome_metric.sql`) is the measure Waldo's own spend is judged by. It has one row per owner and UTC day: total and own spend from the ledger, runs and dollars that ended silent, dollars by what a run was about (health, mail, calendar), and what came after each message a run sent. The owner's Durable Object is the only writer (`observability/outcome-rollup.ts`). It sends the last seven whole days after each run, so a lost send is put right by the next.
+`waldo.outcome_metric_daily` (migrations `20261224060000_waldo_outcome_metric.sql` and `20261225050000_waldo_unseen_messages.sql`) is the measure Waldo's own spend is judged by. It has one row per owner and UTC day: total and own spend from the ledger, runs and dollars that ended silent, dollars by what a run was about (health, mail, calendar), and what came after each message a run sent. The owner's Durable Object is the only writer (`observability/outcome-rollup.ts`). It sends the last seven whole days after each run, so a lost send is put right by the next.
 
 - **own_usd** is all spend except the owner's own messages (`kind = 'turn'`).
-- **answered**: the owner wrote, reacted, edited, undid or decided a card within 12 hours. **opened**: they only opened the app. **nothing**: neither shows. **waiting**: the newest message, still under 12 hours old. An act that names no message counts for the newest one before it.
-- Reading a message in WhatsApp or iMessage does not show, so `nothing` is an upper bound on ignored.
+- **answered**: the owner wrote, reacted, edited, undid or decided a card within 12 hours. **opened**: they only opened the app, seen when the app reads Main chat's newest page, which it does only while it is in front. **nothing**: neither shows. **waiting**: the newest message, still under 12 hours old. An act that names no message counts for the newest one before it.
+- **unseen** counts messages inside `nothing` that the owner could not have seen: only the app holds the message, no push for it was accepted, no chat delivered it or its copy, and the app stayed closed for 12 hours. `nothing - unseen` is the count to read as unanswered. Recording starts with the release that added it (`output/message-sight.ts`); a message sent before that is never counted as unseen. A WhatsApp knock saying something waits does not make a message seen.
+- Reading a message in WhatsApp or iMessage does not show, so `nothing - unseen` is still an upper bound on ignored.
 - A run about two things counts in both topic columns.
 
 ```sql
 select o.do_name, sum(m.own_usd) as own_usd, sum(m.own_usd) / nullif(sum(m.answered + m.opened), 0) as usd_per_acted_on,
   sum(m.silent_usd) / nullif(sum(m.own_usd), 0) as silent_share, sum(m.total_usd) / count(distinct m.day) as usd_per_day,
+  sum(m.nothing - m.unseen) as unanswered, sum(m.unseen) as unseen,
   sum(m.health_usd) as health_usd, sum(m.mail_usd) as mail_usd, sum(m.calendar_usd) as calendar_usd
 from waldo.outcome_metric_daily m join waldo.owners o on o.id = m.owner_id
 where m.day >= date_trunc('month', now()) group by o.do_name order by own_usd desc;

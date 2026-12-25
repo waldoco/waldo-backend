@@ -325,6 +325,42 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
     }, { surface: 'both', env: {} });
   });
 
+  // What the owner's object reads of each message it sent first, through the same port the runs and the metric read.
+  const outcomes = (owner: Owner, ctx: Ctx) => (owner as unknown as { output(): { messageOutcomes(since: number, now: number): readonly { outcome: string; unseen: boolean }[] } })
+    .output().messageOutcomes(0, ctx.now + 13 * 3_600_000).map(({ outcome, unseen }) => ({ outcome, unseen }));
+  const sendLoopMessage = async (owner: Owner, state: DurableObjectState, ctx: Ctx) => { outcomes(owner, ctx); await dueLoopRun(state); await schedulePass(owner, state); await outboxPass(owner, state, ctx); };
+
+  it('a loop run\'s message that only the app holds is unseen until the owner opens the app', async () => {
+    await withOwner('surface-loop-unseen', async (owner, state, ctx) => {
+      await sendLoopMessage(owner, state, ctx);
+      expect(outcomes(owner, ctx)).toEqual([{ outcome: 'nothing', unseen: true }]);
+      ctx.now += 60_000;
+      expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: LOOP_TEXT }]);
+      expect(outcomes(owner, ctx)).toEqual([{ outcome: 'opened', unseen: false }]);
+    }, { surface: 'app' });
+  });
+
+  it('a push the phone provider took for a loop run\'s message makes its silence count; one it refused does not', async () => {
+    for (const [expo, unseen] of [['ok', false], ['no_device', true]] as const) await withOwner(`surface-loop-push-${expo}`, async (owner, state, ctx) => {
+      wire.expo = expo;
+      await sendLoopMessage(owner, state, ctx);
+      await vi.waitFor(() => expect(wire.pushes).toEqual(['event']));
+      await vi.waitFor(() => expect(outcomes(owner, ctx)).toEqual([{ outcome: 'nothing', unseen }]));
+      wire.pushes = [];
+    }, { surface: 'app', env: { EXPO_ACCESS_TOKEN: 'synthetic-expo-access' } });
+  });
+
+  it('a loop run\'s message whose WhatsApp copy arrived is not unseen', async () => {
+    await withOwner('surface-loop-copy-arrived', async (owner, state, ctx) => {
+      await sendLoopMessage(owner, state, ctx);
+      expect(outcomes(owner, ctx)).toEqual([{ outcome: 'nothing', unseen: true }]);
+      await outboxPass(owner, state, ctx);
+      await arrived(owner, state);
+      await outboxPass(owner, state, ctx);
+      expect(outcomes(owner, ctx)).toEqual([{ outcome: 'nothing', unseen: false }]);
+    }, { surface: 'both' });
+  });
+
   it('a loop run\'s message the app could not write gets no WhatsApp copy', async () => {
     await withOwner('surface-both-loop-failed', async (owner, state, ctx) => {
       await dueLoopRun(state);
