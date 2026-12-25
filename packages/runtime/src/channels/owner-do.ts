@@ -5589,7 +5589,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const wakeMade = new Map<string, string[]>();
     const forgetPass = () => this.forgetPurgeJob().run();
     // An owner who joined openly runs under open sign-up's ceiling; every other owner under the invited one.
-    const smallModel = spendSmall({ kv: identity, monthUsd: at => costs.monthSpendUsd(at), now: () => deps.now(), unlimited: () => spendUnlimited(this.env.SPEND_UNLIMITED_OWNERS, identity.get<string>('owner_principal_ref')), told: entry => { toldToday(storage.sql).recordWaldo(entry); }, log, alert: line => console.error(JSON.stringify({ ...line, do_name: identity.get<string>('do_name') ?? null })) });
+    const smallModel = spendSmall({ kv: identity, monthUsd: at => costs.monthSpendUsd(at), now: () => deps.now(), unlimited: () => spendUnlimited(this.env.SPEND_UNLIMITED_OWNERS, identity.get<string>('owner_principal_ref'), deps.now()), told: entry => { toldToday(storage.sql).recordWaldo(entry); }, log, alert: line => console.error(JSON.stringify({ ...line, do_name: identity.get<string>('do_name') ?? null })) });
     // When every provider fails on the owner's own message, the reply promises a time and the retry job written with it keeps
     // the promise (tasks/retry-turn.ts): the row and its wake commit together before the text goes out. The alarm is then
     // moved earlier; if that never runs, the next arbitration arms it from the committed key.
