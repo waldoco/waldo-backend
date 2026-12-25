@@ -33,7 +33,7 @@ const setup = (state: DurableObjectState) => {
   let n = 0;
   const book = jobBook(sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
   const upkeep = nightUpkeep({ book: () => book, kv, transaction: work => state.storage.transactionSync(work), memory, episodes, inbox: {} as never, now: () => NOW, zone: () => 'UTC',
-    health: () => true, setup: () => undefined, told: () => [], acts: () => [], wake: async () => {}, log: () => {}, flags: { validity: false, sources: false, people: false },
+    health: () => true, setup: () => undefined, told: () => [], acts: () => [], unseen: () => new Set<string>(), wake: async () => {}, log: () => {}, flags: { validity: false, sources: false, people: false },
     openQuestions: (questions, outside) => { addOpenQuestions(files, questions, outside, 2_000, 'a review proposed it', NOW); } } satisfies NightUpkeepDeps);
   const lines = () => files.read(OPEN_QUESTIONS_FILE).lines.map(line => ({ text: line.text, outside: line.outside }));
   return { book, kv, episodes, upkeep, lines, memory };
