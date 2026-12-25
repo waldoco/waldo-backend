@@ -9,7 +9,7 @@ import { toolActivity } from '../tools/records';
 export type RunResult = 'sent' | 'silent' | 'held' | 'failed';
 export const RUN_TOPICS = ['calendar', 'health', 'mail'] as const;
 export type RunDay = { day: string; result: RunResult; topics: string; runs: number; usd: number };
-export type MessageDay = { day: string; sent: number; answered: number; opened: number; nothing: number; waiting: number };
+export type MessageDay = { day: string; sent: number; answered: number; opened: number; nothing: number; waiting: number; unseen: number };
 
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put<T>(key: string, value: T): void }>;
 type SignedCall = (fn: string, message: string, args: Record<string, string | number>) => Promise<unknown>;
@@ -29,9 +29,9 @@ const resultOf = (outcome: OutcomeRow['outcome']): RunResult =>
 
 export const messageDays = (messages: readonly MessageOutcome[]): readonly MessageDay[] => {
   const days = new Map<string, MessageDay>();
-  for (const { at, outcome } of messages) {
-    const day = utcDay(at), counts = days.get(day) ?? { day, sent: 0, answered: 0, opened: 0, nothing: 0, waiting: 0 };
-    counts.sent += 1; counts[outcome] += 1;
+  for (const { at, outcome, unseen } of messages) {
+    const day = utcDay(at), counts = days.get(day) ?? { day, sent: 0, answered: 0, opened: 0, nothing: 0, waiting: 0, unseen: 0 };
+    counts.sent += 1; counts[outcome] += 1; if (unseen) counts.unseen += 1;
     days.set(day, counts);
   }
   return [...days.values()];

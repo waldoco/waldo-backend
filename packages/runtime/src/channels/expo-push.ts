@@ -105,23 +105,25 @@ const pushStyle = (kind: PushKind) => kind === 'check_up' ? SILENT : kind === 'c
 // Sends one push to the owner's Expo devices, never in quiet hours (a reply excepted) and never past the owner's own limits. A
 // push is counted against its backstop before it is sent, so an unknown outcome never lets a retry pass it. Failures are logged as a
 // code and never thrown, so the work that triggered the push is not affected. The send and the read of its receipt are bounded.
-export const ownerPush = (deps: OwnerPushDeps) => async (kind: PushKind, approvalId?: string, checkedBody?: string, cardRef?: string): Promise<void> => {
-  if (!deps.accessToken) return deps.log('not_configured', 0);
+// Answers whether Expo accepted it for at least one device.
+export const ownerPush = (deps: OwnerPushDeps) => async (kind: PushKind, approvalId?: string, checkedBody?: string, cardRef?: string): Promise<boolean> => {
+  const none = (code: string): false => { deps.log(code, 0); return false; };
+  if (!deps.accessToken) return none('not_configured');
   const { data: fixed } = PUSHES[kind];
   const body = (kind === 'prep' || kind === 'update') && checkedBody ? checkedBody : PUSHES[kind].body;
   const data = pushNotificationSchema.safeParse({ ...fixed, ...(approvalId === undefined ? {} : { approval_id: approvalId }),
     ...(kind === 'update' && cardRef !== undefined ? { card_ref: cardRef } : {}) });
-  if (!data.success) return deps.log('invalid_payload', 0);
-  if (kind !== 'reply' && deps.quiet()) return deps.log('quiet', 0);
+  if (!data.success) return none('invalid_payload');
+  if (kind !== 'reply' && deps.quiet()) return none('quiet');
   const held = deps.held?.(kind);
-  if (held) return deps.log(`held_${held}`, 0);
+  if (held) return none(`held_${held}`);
   const now = (deps.now ?? Date.now)();
   const last = deps.kv.get<number>(REPLY_LAST_KEY), recent = (deps.kv.get<number[]>(UNASKED_HOUR_KEY) ?? []).filter(at => now - at < HOUR_MS);
-  if (kind === 'reply' && last !== undefined && now - last < REPLY_PUSH_COALESCE_MS) return deps.log('coalesced', 0);
-  if (kind !== 'reply' && recent.length >= UNASKED_PUSHES_PER_HOUR) return deps.log('loop_backstop', 0);
+  if (kind === 'reply' && last !== undefined && now - last < REPLY_PUSH_COALESCE_MS) return none('coalesced');
+  if (kind !== 'reply' && recent.length >= UNASKED_PUSHES_PER_HOUR) return none('loop_backstop');
   let devices: readonly PushTarget[];
-  try { devices = readTargets(await deps.targets()); } catch { return deps.log('targets_unavailable', 0); }
-  if (!devices.length) return deps.log('no_devices', 0);
+  try { devices = readTargets(await deps.targets()); } catch { return none('targets_unavailable'); }
+  if (!devices.length) return none('no_devices');
   if (kind === 'reply') deps.kv.put(REPLY_LAST_KEY, now); else deps.kv.put(UNASKED_HOUR_KEY, [...recent, now]);
   deps.spent?.(kind);
   let response: Response;
@@ -129,11 +131,11 @@ export const ownerPush = (deps: OwnerPushDeps) => async (kind: PushKind, approva
     response = await withRequestTimeout(signal => deps.send(EXPO_PUSH_URL, { method: 'POST', signal,
       headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${deps.accessToken}` },
       body: JSON.stringify(devices.map(device => ({ to: device.token, body, data: data.data, ...pushStyle(kind) }))) }));
-  } catch { return deps.log('send_failed', 0); }
-  if (!response.ok) return deps.log('send_refused', 0);
+  } catch { return none('send_failed'); }
+  if (!response.ok) return none('send_refused');
   let answer: unknown;
-  try { answer = ((await withRequestTimeout(() => response.json())) as { data?: unknown }).data; } catch { return deps.log('receipt_unreadable', 0); }
-  if (!Array.isArray(answer) || answer.length !== devices.length) return deps.log('receipt_unreadable', 0);
+  try { answer = ((await withRequestTimeout(() => response.json())) as { data?: unknown }).data; } catch { return none('receipt_unreadable'); }
+  if (!Array.isArray(answer) || answer.length !== devices.length) return none('receipt_unreadable');
   const tickets: readonly unknown[] = answer;
   const accepted = tickets.filter(ticket => (ticket as { status?: unknown } | null)?.status === 'ok').length;
   deps.log(accepted === devices.length ? 'sent' : 'partial', accepted);
@@ -145,9 +147,10 @@ export const ownerPush = (deps: OwnerPushDeps) => async (kind: PushKind, approva
   });
   if (issued.length) deps.kv.put(TICKETS_KEY, [...(deps.kv.get<Ticket[]>(TICKETS_KEY) ?? []), ...issued].slice(-MAX_TICKETS));
   const gone = devices.filter((_device, index) => unregistered(tickets[index]));
-  if (!gone.length) return;
+  if (!gone.length) return accepted > 0;
   const failed = (await Promise.allSettled(gone.map(device => deps.retire(device)))).filter(outcome => outcome.status === 'rejected').length;
   deps.log(failed ? 'retire_failed' : 'retired', failed || gone.length);
+  return accepted > 0;
 };
 
 // Expo's receipt errors, as closed log codes; any other is 'receipt_error'.
