@@ -1,6 +1,6 @@
 import { IMessageFinalOutbox } from '../channels/imessage/final-outbox';
 import { IMESSAGE_COPY_PREFIX, WHATSAPP_COPY_PREFIX } from '../channels/proactive-surface';
-import { IGNORED_AFTER_MS, TOLD_KEPT_MS, type OwnerAct, type ToldRow } from './told-today';
+import { IGNORED_AFTER_MS, NOTIFIES_ITSELF, TOLD_KEPT_MS, type OwnerAct, type ToldRow } from './told-today';
 
 // Whether the owner could have seen a message, so its silence is not read as theirs. A message in a chat raises that chat's own
 // notification. One that only the app holds is unseen until a chat delivers its copy, a push for it is accepted, or the app
@@ -9,6 +9,7 @@ import { IGNORED_AFTER_MS, TOLD_KEPT_MS, type OwnerAct, type ToldRow } from './t
 type Kept = Readonly<{ since: number; opens: readonly number[]; pushed: readonly (readonly [name: string, at: number])[] }>;
 const KEY = 'message_sight_v1';
 const DELIVERED: ReadonlySet<string | undefined> = new Set(['delivered', 'local_recorded']);
+const silent = (row: ToldRow) => row.kind === 'said' && !!row.surface && !NOTIFIES_ITSELF[row.surface];
 const nameOf = (id: string) => id.replace(/^(?:outbox|app):/, '');
 
 export const messageSight = (storage: DurableObjectStorage, now: () => number) => {
@@ -30,7 +31,7 @@ export const messageSight = (storage: DurableObjectStorage, now: () => number) =
     // The open app read Main chat. It reads again every half minute, so only the first read after a new message is kept.
     opened(rows: readonly ToldRow[]): void {
       const held = kept(), last = held.opens.at(-1) ?? 0;
-      if (rows.some(row => row.kind === 'said' && row.surface === 'app' && row.at > last)) kv.put(KEY, { ...held, opens: [...held.opens.filter(live), now()] } satisfies Kept);
+      if (rows.some(row => silent(row) && row.at > last)) kv.put(KEY, { ...held, opens: [...held.opens.filter(live), now()] } satisfies Kept);
     },
     opens: (since: number): readonly OwnerAct[] => kept().opens.filter(at => at >= since).map(at => ({ at, kind: 'opened' })),
     // The ids of the messages the owner could not have seen within IGNORED_AFTER_MS of being sent.
@@ -47,7 +48,7 @@ export const messageSight = (storage: DurableObjectStorage, now: () => number) =
           return inTime(copied.get(name)) || (DELIVERED.has(copy?.result?.state) && inTime(copy?.frozenAt));
         });
       };
-      return new Set(rows.filter(row => row.kind === 'said' && row.surface === 'app' && row.at >= since && !couldSee(row)).map(row => row.id));
+      return new Set(rows.filter(row => silent(row) && row.at >= since && !couldSee(row)).map(row => row.id));
     },
   };
 };

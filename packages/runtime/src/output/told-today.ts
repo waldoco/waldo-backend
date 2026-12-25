@@ -21,6 +21,8 @@ type Sql = Pick<SqlStorage, 'exec'>;
 
 export const TOLD_SURFACES = ['app', 'whatsapp', 'imessage', 'email', 'push', 'telegram'] as const;
 export type ToldSurface = (typeof TOLD_SURFACES)[number];
+// Whether a message on this surface raises a notification by itself. The app's does not: a push is sent beside it.
+export const NOTIFIES_ITSELF: Readonly<Record<ToldSurface, boolean>> = { app: false, whatsapp: true, imessage: true, email: true, push: true, telegram: true };
 // said: a message Waldo delivered. did: an action Waldo took. declined: something Waldo chose not to do, with its reason.
 // reply, reaction, edit, undo: the owner's, about one of Waldo's rows where it can be told which.
 export const TOLD_KINDS = ['said', 'did', 'declined', 'reply', 'reaction', 'edit', 'undo'] as const;
