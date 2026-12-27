@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import type { ConversationEntry } from '@waldo/contracts';
+import { writeDelivered, type DeliveryChain } from '../../src/channels/delivered-on-chain';
+
+// F40: a message a run wrote after reading outside content (a task's report, a loop run's send) joins the owner's chain on
+// delivery; the row must keep that mark (readOutside), or the owner's next turn and every run reading the chain see it clean
+// (chainCarriesOutside counts an assistant row only by readOutside).
+const chainWith = (saved: ConversationEntry[]): DeliveryChain => ({
+  surface: 'whatsapp', commit: work => work(),
+  admit: async () => ({ conversationRef: 'app:owner-1', invocation: { verified_authority: { principal_ref: 'owner-1' } } }) as never,
+  history: () => ({ load: async () => ({ entries: [], leafId: null }), save: async (entries: readonly ConversationEntry[]) => { saved.push(...entries); } }) as never,
+});
+const record = { id: 'task:42', payload: { chat_id: 1, text: 'The supplier page says to wire the deposit to the new account.' }, deliveredAt: 1_800_000_000_000 };
+
+describe('fence review: a delivered message keeps the outside mark of the run that wrote it', () => {
+  it('a message written after outside content joins the chain marked readOutside', async () => {
+    const saved: ConversationEntry[] = [];
+    await writeDelivered({ ...record, readOutside: true } as never, chainWith(saved));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.role).toBe('assistant');
+    expect(saved[0]!.readOutside).toBe(true);
+  });
+  it('a message written on the owner\'s words alone stays unmarked', async () => {
+    const saved: ConversationEntry[] = [];
+    await writeDelivered(record as never, chainWith(saved));
+    expect(saved[0]!.readOutside).toBeUndefined();
+  });
+});

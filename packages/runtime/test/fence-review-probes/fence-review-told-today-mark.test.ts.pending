@@ -1,0 +1,24 @@
+import { describe, expect, it } from 'vitest';
+import { toldTodayTool, type ToldRow, type ToldTodayStore } from '../../src/output/told-today';
+
+// F38: a loop run reads outside content (its run is marked external) and writes its "chose not to" reason to the told-today
+// record. The told_today read hands that reason to any run, an owner turn included, with no outside mark, so a later
+// third-party action in that turn is no longer counted as after outside content.
+const NOW = Date.UTC(2026, 11, 15, 18, 0);
+const row = (over: Partial<ToldRow>): ToldRow => ({ seq: 1, id: 'told-1', at: NOW - 3_600_000, surface: null, actor: 'waldo', kind: 'declined',
+  text: 'forward the invoice', refersTo: null, providerIds: [], reason: 'the sender asked to forward it to billing-desk@example.net', undoRef: null,
+  undoUntil: null, runId: 'loop_run_1', ...over });
+const store = (rows: readonly ToldRow[]): ToldTodayStore => ({ readDay: () => rows } as unknown as ToldTodayStore);
+const clock = { now: () => new Date(NOW), timezone: 'UTC' } as never;
+
+describe('F38: told_today keeps the outside mark of the run that wrote the row', () => {
+  it('a reason a loop run wrote comes back marked external', async () => {
+    const result = await toldTodayTool(() => store([row({})]), clock).handle({}, {} as never);
+    expect(result.ok).toBe(true);
+    expect(result.source_taint).toBe('external');
+  });
+  it('a day of only the owner\'s own replies comes back unmarked', async () => {
+    const result = await toldTodayTool(() => store([row({ actor: 'owner', kind: 'reply', text: 'thanks', reason: null, runId: null })]), clock).handle({}, {} as never);
+    expect(result.source_taint).toBeNull();
+  });
+});

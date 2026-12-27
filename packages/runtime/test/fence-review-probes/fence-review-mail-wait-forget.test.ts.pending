@@ -1,0 +1,24 @@
+import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { mailWaitBook, mailWaitFact } from '../../src/tasks/mail-wait';
+
+const inDo = (name: string, work: (sql: SqlStorage) => void) =>
+  runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), async (_i, state) => work(state.storage.sql));
+const rhythm = { day_minutes: 30, night_minutes: 120 };
+
+// F39: a sender Waldo set to wait is repeated in every run's standing facts; a forget of that person must take it out.
+describe('fence review: a forgotten correspondent does not come back through the mail-wait rule', () => {
+  it('forgetting an address removes it from the stored rule and from the fact every run sees', async () => {
+    await inDo('fence-mail-wait-forget', sql => {
+      const book = mailWaitBook(sql) as ReturnType<typeof mailWaitBook> & { forget?: (texts: readonly string[]) => number };
+      book.set({ labels: ['CATEGORY_PROMOTIONS'], senders: ['priya.marsh@example.com', '@news.example.org'], owner_mail_actions: false }, 1);
+      expect(mailWaitFact(book.get(), rhythm)).toContain('priya.marsh@example.com');
+      expect(typeof book.forget).toBe('function');
+      book.forget!(['priya.marsh@example.com']);
+      expect(JSON.stringify(sql.exec('SELECT * FROM loop_mail_wait').toArray())).not.toMatch(/priya/i);
+      expect(mailWaitFact(book.get(), rhythm)).not.toMatch(/priya/i);
+      expect(book.get().senders).toEqual(['@news.example.org']);
+    });
+  });
+});
