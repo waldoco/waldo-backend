@@ -161,9 +161,10 @@ export type ProviderRetryAdvice = Readonly<{ afterMs?: number; allowed?: boolean
 // call showed nothing within the first-token window and was cut to fail over; the provider was slow, not failing, so it
 // does not count against the provider's circuit. `unsendable`: the provider has no wire for this request (an attachment type
 // it cannot carry), which says nothing about the request, so the route moves on to a provider that may. `wireRejected`: the
-// provider refused this request's shape (its 400); another provider may take it, so the route moves on when one is ahead. `status` and
+// provider refused this request's shape (its 400); another provider may take it, so the route moves on when one is ahead. `webSearchSent`:
+// that request carried the provider's own web search, so the same step without it is a different request. `status` and
 // `errorType` are the provider's HTTP status and its own error type or code, for the log line of the failed attempt; the message is never kept.
-export type GatewayFailure = Readonly<{ ok: false; code: ErrorCode; error: string; spent?: SpentTokens; retry?: ProviderRetryAdvice; firstTokenLate?: true; unsendable?: true; wireRejected?: true; status?: number; errorType?: string }>;
+export type GatewayFailure = Readonly<{ ok: false; code: ErrorCode; error: string; spent?: SpentTokens; retry?: ProviderRetryAdvice; firstTokenLate?: true; unsendable?: true; wireRejected?: true; webSearchSent?: true; status?: number; errorType?: string }>;
 
 // A provider's own error type or code as a log label: identifier characters only and bounded, since the field comes off the wire.
 export const providerErrorLabel = (value: unknown): string | undefined => {
@@ -630,7 +631,7 @@ export class RuntimeLLMProvider {
         }
         // The provider's own web search is an extra too, and a provider can refuse a request with it that it takes without it.
         // With no other provider left to ask, the turn is answered at once without that search rather than not at all.
-        if (!gatewayResult.ok && gatewayResult.wireRejected === true && !failoverAhead && sanitisedRequest.request.web_search !== undefined) {
+        if (!gatewayResult.ok && gatewayResult.webSearchSent === true && !failoverAhead) {
           attempts.push(failure(plan, gatewayResult.code, gatewayResult.spent));
           logFailedAttempt(plan, { code: gatewayResult.code, detail: gatewayResult.error, ...failedWire(gatewayResult) }, Date.now() - sentAt, false);
           const { web_search: _refused, ...withoutWebSearch } = sanitisedRequest.request;

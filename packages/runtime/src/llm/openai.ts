@@ -174,7 +174,7 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
       const detail = ` (${parts.join(' ') || (error instanceof Error ? error.constructor.name : typeof error)})`;
       const retry = error instanceof OpenAI.APIError ? retryAdvice(error.headers) : undefined;
       const wireRejected = error instanceof OpenAI.APIError && error.status === 400 && !outOfSpend;
-      return { ok: false, code: outOfSpend ? 'auth_failed' : openAIErrorCode(error), error: `OpenAI request failed${detail}`, ...(status !== undefined ? { status } : {}), ...(errorType !== undefined ? { errorType } : {}), ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true } : {}), ...(billedRounds > 0 ? { spent: searchSpent } : {}) };
+      return { ok: false, code: outOfSpend ? 'auth_failed' : openAIErrorCode(error), error: `OpenAI request failed${detail}`, ...(status !== undefined ? { status } : {}), ...(errorType !== undefined ? { errorType } : {}), ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true, ...(input.request.web_search ? { webSearchSent: true } : {}) } : {}), ...(billedRounds > 0 ? { spent: searchSpent } : {}) };
     } finally {
       clearTimeout(timeout);
       input.runScope?.signal.removeEventListener('abort', abortRun);

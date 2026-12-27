@@ -1015,7 +1015,7 @@ describe('RuntimeLLMProvider', () => {
         renderTemplate: () => 'I will come back to you.',
       };
     };
-    const refused = { ok: false, code: 'invalid_args', error: 'refused (400)', wireRejected: true } as const;
+    const refused = { ok: false, code: 'invalid_args', error: 'refused (400)', wireRejected: true, webSearchSent: true } as const;
     const outOfSpend = { ok: false, code: 'auth_failed', error: 'spend limit', errorType: 'spend_limit_reached' } as const;
 
     it.each([[ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, OPENAI_GPT_6_1_TERRA_MODEL], [OPENAI_GPT_6_1_TERRA_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL]] as const)('with %s out of spend, %s answers at once without the search instead of the floor line', async (down, last) => {
