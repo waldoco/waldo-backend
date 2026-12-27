@@ -1199,10 +1199,12 @@ function parseToolResult(value: unknown, tool: ToolName): ParsedToolResult | nul
   }
 
   const expectsExternal = EXTERNAL_ORIGIN_TOOLS.includes(tool);
+  // A tool whose results are outside text on some calls stamps its refusals the same way: one may quote what it read.
+  const external = expectsExternal || (VARYING_ORIGIN_TOOLS.includes(tool) && value.source_taint === 'external');
   if (
     !hasOnlyKeys(
       value,
-      expectsExternal || value.source_taint === null ? ['ok', 'error', 'code', 'source_taint', 'connect', 'blocked', 'fix'] : ['ok', 'error', 'code', 'connect', 'blocked', 'fix'],
+      external || value.source_taint === null ? ['ok', 'error', 'code', 'source_taint', 'connect', 'blocked', 'fix'] : ['ok', 'error', 'code', 'connect', 'blocked', 'fix'],
     )
   ) {
     return null;
@@ -1221,7 +1223,7 @@ function parseToolResult(value: unknown, tool: ToolName): ParsedToolResult | nul
   if (fix !== undefined && !fix.success) return null;
   const typed = { ...(connect?.success ? { connect: connect.data } : {}), ...(blocked?.success ? { blocked: blocked.data } : {}), ...(fix?.success ? { fix: fix.data } : {}) };
 
-  if (expectsExternal) {
+  if (external) {
     if (value.source_taint !== 'external') return null;
     return {
       ok: false,
