@@ -628,6 +628,14 @@ export class RuntimeLLMProvider {
           searchRejection = gatewayResult.error.slice(0, 160);
           gatewayResult = await send(withoutSearch);
         }
+        // The provider's own web search is an extra too, and a provider can refuse a request with it that it takes without it.
+        // With no other provider left to ask, the turn is answered at once without that search rather than not at all.
+        if (!gatewayResult.ok && gatewayResult.wireRejected === true && !failoverAhead && sanitisedRequest.request.web_search !== undefined) {
+          attempts.push(failure(plan, gatewayResult.code, gatewayResult.spent));
+          logFailedAttempt(plan, { code: gatewayResult.code, detail: gatewayResult.error, ...failedWire(gatewayResult) }, Date.now() - sentAt, false);
+          const { web_search: _refused, ...withoutWebSearch } = sanitisedRequest.request;
+          gatewayResult = await send(withoutWebSearch);
+        }
       } catch (error) {
         // Only the class name is kept: a thrown message can quote the request.
         lastDetail = error instanceof Error ? error.constructor.name : typeof error;

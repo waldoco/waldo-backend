@@ -475,6 +475,12 @@ describe('OpenAIResponsesAdapter hosted web search', () => {
     ]);
   });
 
+  it('names the tool whose definition was refused', async () => {
+    const adapter = new OpenAIResponsesAdapter({ apiKey: 'test-key', client: client(async () => { throw new OpenAI.APIError(400, { message: 'synthetic', code: 'invalid_function_parameters', param: 'tools[0].parameters' }, 'synthetic', new Headers()); }) });
+    expect(await adapter.complete(searching([]).request({ country: 'IN' }))).toMatchObject({ ok: false, code: 'invalid_args', wireRejected: true,
+      error: 'OpenAI request failed (400 invalid_function_parameters tools[0].parameters get_context)' });
+  });
+
   it('leaves a request without hosted search unchanged', async () => {
     const { bodies, adapter, request } = searching([{ id: 'r', status: 'completed', output_text: 'ok', output: [], usage }]);
     await adapter.complete(request());

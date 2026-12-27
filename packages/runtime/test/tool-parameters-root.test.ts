@@ -11,6 +11,18 @@ describe('every tool\'s parameters', () => {
     for (const keyword of ['oneOf', 'anyOf', 'allOf', 'not', 'enum', 'const']) expect(root).not.toHaveProperty(keyword);
   });
 
+  // A provider that cannot compile one tool's pattern refuses the whole request, and \p{...} classes and lookarounds are not in
+  // every regex engine.
+  it.each(Object.entries(TOOL_ARG_SCHEMAS).map(([name, schema]) => [name, schema] as const))('%s carries only patterns every provider can compile', (_name, schema) => {
+    const patterns: string[] = [];
+    const collect = (node: unknown): void => {
+      if (node === null || typeof node !== 'object') return;
+      for (const [key, value] of Object.entries(node)) { if (key === 'pattern' && typeof value === 'string') patterns.push(value); else collect(value); }
+    };
+    collect(toolParameters(schema as never));
+    expect(patterns.filter(pattern => /\\p\{|\(\?(?!:)/i.test(pattern))).toEqual([]);
+  });
+
   it('cover the tools the owner is offered, use_mac included', () => {
     expect(Object.keys(TOOL_ARG_SCHEMAS)).toContain('use_mac');
     expect(Object.keys(TOOL_ARG_SCHEMAS).length).toBeGreaterThan(60);

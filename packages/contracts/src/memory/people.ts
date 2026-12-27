@@ -15,8 +15,9 @@ export const personRoleSchema = z.enum(['subject', 'object', 'mention']);
 // the person ("sister", "manager at Acme"). This is the chat model's shape; the addresses a person is known by come from what
 // Waldo sees in mail and the calendar, written by the claim store's own writers (PersonWrite).
 // One line of plain text: a name or relation is shown to later model calls as a line of its own, so it carries no line break
-// or other control character.
-const personText = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\p{Cc}]+$/u, 'one line of text, no control characters');
+// or other control character. The range is written out instead of \p{Cc}: the pattern goes to the model's provider
+// with the tool, and not every provider's regex engine has Unicode classes.
+const personText = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\x00-\x1f\x7f-\x9f]+$/, 'one line of text, no control characters');
 export const personLinkSchema = z.strictObject({
   ref: z.int().positive().optional(),
   name: personText(PERSON_NAME_MAX).optional(),
