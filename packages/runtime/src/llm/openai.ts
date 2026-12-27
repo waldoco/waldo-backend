@@ -79,6 +79,7 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
     const searched: OpenAI.Responses.ResponseOutputItem[] = [];
     const searchSpent = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_write_input_tokens: 0 };
     let billedRounds = 0;
+    let declared: readonly OpenAI.Responses.Tool[] = [];
     try {
       const owner = ownerPart(input.request.system);
       const body: OpenAI.Responses.ResponseCreateParamsNonStreaming = {
@@ -113,6 +114,7 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
         searchSpent.cache_read_input_tokens += billed.usage?.input_tokens_details?.cached_tokens ?? 0;
         searchSpent.cache_write_input_tokens += cacheWrites(billed);
       };
+      declared = body.tools ?? [];
       let response = await send(body);
       // A response that only searched for tools has not answered yet: it is continued with its search items, as a round
       // after a search replays them, and the items lead the answer's own so later rounds replay the whole search.
@@ -168,11 +170,11 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
       const status = error instanceof OpenAI.APIError && typeof error.status === 'number' ? error.status : undefined;
       const outOfSpend = error instanceof OpenAI.APIError && spendLimitReached(error.code ?? error.type, error.message);
       const errorType = outOfSpend ? SPEND_LIMIT_REACHED : error instanceof OpenAI.APIError ? providerErrorLabel(error.code ?? error.type) : undefined;
-      const parts = error instanceof OpenAI.APIError ? [error.status, error.code, error.param].filter((part) => part !== undefined && part !== null && part !== '') : [];
+      const parts = error instanceof OpenAI.APIError ? [error.status, error.code, error.param, refusedTool(error, declared)].filter((part) => part !== undefined && part !== null && part !== '') : [];
       const detail = ` (${parts.join(' ') || (error instanceof Error ? error.constructor.name : typeof error)})`;
       const retry = error instanceof OpenAI.APIError ? retryAdvice(error.headers) : undefined;
       const wireRejected = error instanceof OpenAI.APIError && error.status === 400 && !outOfSpend;
-      return { ok: false, code: outOfSpend ? 'auth_failed' : openAIErrorCode(error), error: `OpenAI request failed${detail}`, ...(status !== undefined ? { status } : {}), ...(errorType !== undefined ? { errorType } : {}), ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true } : {}), ...(billedRounds > 0 ? { spent: searchSpent } : {}) };
+      return { ok: false, code: outOfSpend ? 'auth_failed' : openAIErrorCode(error), error: `OpenAI request failed${detail}`, ...(status !== undefined ? { status } : {}), ...(errorType !== undefined ? { errorType } : {}), ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true, ...(input.request.web_search ? { webSearchSent: true } : {}) } : {}), ...(billedRounds > 0 ? { spent: searchSpent } : {}) };
     } finally {
       clearTimeout(timeout);
       input.runScope?.signal.removeEventListener('abort', abortRun);
@@ -181,6 +183,12 @@ export class OpenAIResponsesAdapter implements LLMGatewayAdapter {
 }
 
 class FirstTokenTimeout extends Error {}
+
+// OpenAI names a refused definition by its place in the list; the name says which tool to fix.
+const refusedTool = (error: InstanceType<typeof OpenAI.APIError>, declared: readonly OpenAI.Responses.Tool[]): string | undefined => {
+  const tool = declared[Number(/^tools\[(\d+)\]/.exec(error.param ?? '')?.[1] ?? NaN)];
+  return tool?.type === 'function' ? tool.name : undefined;
+};
 
 // One create, streamed. The response's first message streams to the reply only when the model labels it its final answer
 // (the Responses API `phase`; the installed SDK does not type it yet): commentary, reasoning and an unlabelled message never

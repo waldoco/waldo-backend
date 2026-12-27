@@ -12,6 +12,7 @@ import {
   triggerTypeSchema,
   ANTHROPIC_CLAUDE_SONNET_5_5_MODEL,
   OPENAI_GPT_6_1_TERRA_MODEL,
+  PROVIDER_OF,
   type AdapterResult,
   type HookHandler,
   type LLMResponse,
@@ -999,6 +1000,42 @@ describe('RuntimeLLMProvider', () => {
       if (!result.ok) return;
       expect(result.usage).toMatchObject({ input_tokens: 120, output_tokens: 15, cache_read_input_tokens: 20, cache_write_input_tokens: 30 });
       expect(result.attempts.every((attempt) => attempt.outcome !== 'failure' || attempt.spent === undefined)).toBe(true);
+    });
+  });
+
+  // As in an owner's chat while Claude is out of spend: the last provider refuses the request with its own web search in it.
+  describe('a provider that refuses the request with its web search in it', () => {
+    const chat = (first: ModelName, second?: ModelName) => {
+      const step = (model: ModelName) => ({ provider: PROVIDER_OF[model], model, cache: 'none' as const });
+      return {
+        trigger: 'user_message' as const,
+        policy: { routes: [{ trigger: 'user_message' as const, primary: step(first), fallback: second ? [step(second)] : [], floor: 'template' as const }], escalation: [], template_fallback: true as const },
+        renderRequest: () => ({ system: 'owner', messages: [{ role: 'user' as const, content: 'hello' }], max_tokens: 512, temperature: 0.3, web_search: { country: 'IN' },
+          tools: [{ name: 'get_context', description: 'Current time', parameters: { type: 'object', properties: {} } }] }),
+        renderTemplate: () => 'I will come back to you.',
+      };
+    };
+    const refused = { ok: false, code: 'invalid_args', error: 'refused (400)', wireRejected: true, webSearchSent: true } as const;
+    const outOfSpend = { ok: false, code: 'auth_failed', error: 'spend limit', errorType: 'spend_limit_reached' } as const;
+
+    it.each([[ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, OPENAI_GPT_6_1_TERRA_MODEL], [OPENAI_GPT_6_1_TERRA_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL]] as const)('with %s out of spend, %s answers at once without the search instead of the floor line', async (down, last) => {
+      const gateway = new ScriptedGateway(({ request }) => request.model === down ? outOfSpend : request.web_search ? refused : { ok: true, data: response(request.model, 'Hello.') });
+      const result = await new RuntimeLLMProvider({ gateway }).complete(chat(down, last), runtimeCtx({ trigger: 'user_message' }));
+      expect(result).toMatchObject({ ok: true, response: { text: 'Hello.' } });
+      const asked = gateway.requests.filter(({ request }) => request.model === last);
+      expect(asked.map(({ request }) => [request.web_search !== undefined, request.tools!.map(tool => tool.name)])).toEqual([[true, ['get_context']], [false, ['get_context']]]);
+    });
+
+    it('asks a provider still ahead with the search kept, before giving the search up', async () => {
+      const gateway = new ScriptedGateway(({ request }) => request.model === ANTHROPIC_CLAUDE_SONNET_5_5_MODEL ? refused : { ok: true, data: response(request.model, 'Hello.') });
+      expect(await new RuntimeLLMProvider({ gateway }).complete(chat(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, OPENAI_GPT_6_1_TERRA_MODEL), runtimeCtx({ trigger: 'user_message' }))).toMatchObject({ ok: true });
+      expect(gateway.requests.every(({ request }) => request.web_search !== undefined)).toBe(true);
+    });
+
+    it('is asked once more only, when it refuses that too', async () => {
+      const gateway = new ScriptedGateway(() => refused);
+      expect(await new RuntimeLLMProvider({ gateway }).complete(chat(OPENAI_GPT_6_1_TERRA_MODEL), runtimeCtx({ trigger: 'user_message' }))).toMatchObject({ ok: false });
+      expect(gateway.requests).toHaveLength(2);
     });
   });
 
